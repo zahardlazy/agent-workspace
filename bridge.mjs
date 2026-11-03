@@ -123,6 +123,86 @@
 //      400 cua ban v1). X-Signature chi ky prompt + {timestamp, requestId, user_id} nen
 //      strip khong anh huong. OVERLAY: V9 con song trong tab -> V10 wrap on top (idempotent,
 //      __zaiLog giu rec cu); V7/V8 van bo qua nhu cu.
+//  (21) [v2.27] NEWSESS-SPAWN (loi user "hardcore 1 chat mai mai — doi session DSH cung khong
+//      mo newchat nao nua"). Nguen goc: DSH gui [system, user(env/CWD/memories/skills), ...,
+//      user(TASK)] — tin user DAU la metadata, TASK la tin thu 2+. Rule 3 chi loai tin dau
+//      theo VI TRI (firstU = tin env) → TASK van bi so khop seenMsgs session cu (goi lai
+//      task cu, hoac task tuong tu sau khi normTask strip ngay gio + anh thanh "(image)")
+//      → session DSH MOI bi nham la compact rewrite → DINH 1 CHAT MAI MAI. Fix: (a) rule 3
+//      loai task theo GIA TRI (t === fu), giu checkpoint-mark cho compact that; (b) rule 4
+//      task trung session cu CHUA answer + <10 phut = retry → giu session; DA answer →
+//      spawn #2/#3 = chat moi; (c) spawn-condition them chatUrl (restart khong mat mapping);
+//      (d) S.ansEver danh dau session da duoc tra loi that.
+//  (22) [v2.28] DSHSESS + REPLAY-BOOT (log user 02:31-03:01 29/10). Request dau sau restart
+//      cua session DSH dang chay (7 tin: [system, approval-hook, env, memories, skills,
+//      SUMMARY+"please continue", IM-Context]) bi 3 loi chong len: (1) task-key = hash tin
+//      user DAU = approval-hook "The approval policy changed..." — GIONG HET moi lan agent
+//      restart (context chay het) -> key moi -> mat mapping chat cu; (2) REPLAY-CAT bat
+//      [system, metadata..., task] cua thang agent MOI nham la "replay sau restart";
+//      (3) IM-Context (metadata gateway) la tin user CUOI, KHONG thuoc NOISE_START -> thang
+//      lastReal -> model chi nhan [SYSTEM(skills) + IM-Context JSON] -> "Chưa có yêu cầu
+//      cụ thể nào trong tin nhắn này". Fix: (a) DSH-SESS: rut session_id tu block IM-Context,
+//      dshIndex map session_id -> session — 1 session_id = 1 chat DETERMINISTIC (cung
+//      session: compact / context-het / restart bridge = CUNG chat; session_id moi = CHAT
+//      MOI); heuristic task-key chi con cho traffic khong co IM-context; (b) REPLAY-CAT chi
+//      cat khi S.chatUrl TON TAI (chat da chua lich su) — chat moi BOOT DAY DU context;
+//      (c) stripImCtx boc block IM-Context ra khoi noi dung user (fu/lastReal/cauUserCuoi/
+//      seenMsgs/rule 3) — metadata khong bao gio duoc lam "yeu cau hien tai"; (d) seenMsgs
+//      them loc NOISE_START; (e) BUILD bump v2.28 — ban v2.27 QUEN BUMP banner (log 29/10
+//      van hien "v2.26-CHANTOOL2" -> khong the biet file nao dang chay).
+//  (23) [v2.29] PIN-CHET (log user 03:48-03:49 29/10: "log bao ve chat nhung webchat moi
+//      prompt lai mo chat moi"). GOC TOI: chat dinh /c/e-...e514eef6 web KHONG CON MO DUOC —
+//      Page.navigate ve no -> web DAY VE TRANG CHU (bang chung: f5don "[F5-ANS] URL lech sau
+//      don trang (s://chat.z.ai/)"). Trang chu cung co #chat-input + readyState complete +
+//      hook V10 -> hydrate gate v2.22 PASS GIA -> bridge go van ban + submit tren composer
+//      "CHAT MOI" cua trang chu -> web POST chats/new = 1 CHAT MOI MOI PROMPT (dung dong
+//      STICKY-GIU user trich). STICKY-GIU "KHONG THEO" giu chat chet -> request sau lai bi
+//      day -> vong lap vo han; REPLAY-CAT cat prompt chi con tin cuoi (tuong chat dinh co
+//      lich su) -> chat moi chi nhan tin cuoi -> model "Chao ban!" = MAT CONTEXT. Fix:
+//      (a) pinVerify — sau navigate ve chat dinh, canh URL 5s (so BANG ID qua idOf, chiu
+//      ?query/#slug; lech phai on dinh 1.5s moi tinh — bo qua flash URL); bi day -> thu lai
+//      1 lan; van bi day -> chat dinh CHET;
+//      (b) repin — nap chat thay the (uu tien (1) chat web vua tao KHI BRIDGE gui —
+//      lastStrayOwn, (2) chat tab dang mo khong thuoc session khac), sent=0 + booted=false +
+//      chatUrlSentMark -> BOOT DAY DU context;
+//      (c) grabChatId: stray lan 1 = giu chat dinh (co the chi la race hydrate) + dem
+//      strayRun; stray lan 2 LIEN TIEP hoac chat dinh da chet (pinDead) = NAP chat vua tao;
+//      (d) openChat nap chat giua request -> renderNew chay LAI trong mutex (REPLAY-CAT cut
+//      cu vo nghia voi chat moi rong — mat context);
+//      (e) chatIdSrv/chatIdSrv0 uu tien chat stray — doc answer tu chat DUNG (chan answer
+//      cu tu chat dinh);
+//      (f) EMPTY khong phuc S.sent cu khi vua repin;
+//      (g) request sach (khong stray) -> reset strayRun + mo lai REPLAY-CAT;
+//      (h) persist pinDead + lastStrayUrl qua restart;
+//      (i) f5don so ID + phat hien "van khong mo duoc" sau lan 2 + khong don trang ve chat
+//      da chet;
+//      (j) idOf() thay so sanh chuoi nguyen trong moi cho so chat.
+//  (24) [v2.30] CHAN-TOOL-3 (user: "script vẫn ko intercept được toolcall native của webchat,
+//      lúc session lớn thì nó hay gọi native tool" — web UPDATE bundle 1.1.117 -> 1.1.122
+//      ngay 26-28/10). Reverse lai: request /chat/completions co them CARRIER MANG TEN TOOL
+//      bd.extra = [...selectedMCPServers, "advanced-search"?, "image-search"?] — chat record
+//      cu co auto_web_search=true + meta.mcp_servers=[advanced-search] -> web khoi phuc
+//      toggle khi mo chat -> moi request deu mang extra=["advanced-search"] -> server dua
+//      tool native cho model (V10 strip khong doc den extra = LEAK). V11 (hook bump, overlay
+//      tiep): extra (mang) -> [] + strip V10 giu nguyen (idempotent). Kem theo: [TOOL-NAT]
+//      detect SSE (glm_block / "phase":"tool_call" / sandbox:status = AGENT chat -> pinDead,
+//      request sau nap chat default), sseAns tool-aware (khong return som o vong tool),
+//      stripSiteTools xoa <details type="reasoning|tool_calls|code_interpreter|search">,
+//      PROMPT GUARD (tool kenh chat = CAM, chi <TOOLCALL> cua DSH).
+//  (25) [v2.31] CHANTOOL-4 / CHAT-TYPE (user lam ro: "auto web search de im — con native
+//      tool chay vao SANDBOX cua webchat thay vi toolblock"). NGUON GOC khong phai o
+//      request fields (V11 strip het ma van con) — ma o CHAT RECORD: bundle 1.1.122 ham
+//      tao chat (Zs): type = mode==="agent" ? "general_agent" : "default" — server LUU
+//      type vao record va chay AGENT PIPELINE + SANDBOX RIENG theo type (client con chuan
+//      bi workspace /web-dev/workspaces/up truoc moi request). Tab tung bat che do Agent
+//      -> chat tao tu do la general_agent MAI MAI -> v2.30 xoay (pinDead) lai nap chat
+//      moi CUNG TYPE = vong lap. FIX: (a) V12 /chats/new VALUE-ONLY: chat.type ->
+//      "default" + loc 5 flag vx + extra.long_term_task -> false (kill-switch tu dong
+//      neu 400); (b) last_mode -> "default" (localStorage — het che do Agent tu lan load
+//      ke tiep); (c) harvest "type" chat tu response /chats/ (GET+POST) ->
+//      __zaiChatTypes; (d) [CHAT-AGENT]/[PIN-BAD]/isBadChat: xoay + cam vinh vien chat
+//      type agent (pinDeadList persist); (e) [TOOL-NAT] v2.31: + workspace-up -> pinDead,
+//      sua bug regex tc v2.30; (f) completions extra OBJECT: long_term_task -> false.
 
 import { createServer } from "node:http";
 import { writeFileSync, readFileSync } from "node:fs";
@@ -146,6 +226,33 @@ const API_COMPLETIONS = "/v2/chat/completions";
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 const log   = (...a) => { const d = new Date(), p = n => String(n).padStart(2, "0"); console.log(p(d.getHours()) + ":" + p(d.getMinutes()) + ":" + p(d.getSeconds()), ...a); };   // [v2.2] gio LOCAL may (ban cu in UTC -> lech 7h voi VN)
 const txt   = c => typeof c === "string" ? c : Array.isArray(c) ? c.map(x => x?.text ?? "").filter(Boolean).join("\n") : "";
+const idOf  = u => { const m = String(u || "").match(/\/c\/([0-9a-f-]{16,})/i); return m ? m[1].toLowerCase() : null; };   // [v2.29] so sanh chat BANG ID — "https://chat.z.ai/c/x?y" van la cung chat x (chuoi nguyen se lech vi ?query/#slug)
+
+// [v2.31] CHAT-AGENT — chat type agent = server chay sandbox + agent pipeline RIENG theo
+// chat record (bundle 1.1.122: vx = nhom type web chuan bi workspace /web-dev/workspaces/up).
+const AGENT_CHAT_TYPES = new Set(["general_agent", "write", "analysis", "web_dev", "ppt_agent"]);
+const chatTypeOf = async u => {   // doc type chat tu __zaiChatTypes (hook V12 harvest response /chats/)
+  const id = idOf(u); if (!id) return "";
+  try { const t = await ev(`(window.__zaiChatTypes || {})[${JSON.stringify(id)}] || ""`); return t || ""; } catch (e) { return ""; }
+};
+const isBadChat = async (S, u) => {   // "bad" = pinDead | pinDeadList | type agent — khong bao gio dung lam chat dinh
+  const id = idOf(u || ""); if (!id) return "";
+  if (S && S.pinDead && idOf(S.pinDead) === id) return "pinDead";
+  if (S && Array.isArray(S.pinDeadList) && S.pinDeadList.some(x => idOf(x) === id)) return "pinBad";
+  const t = await chatTypeOf(u);
+  return (t && AGENT_CHAT_TYPES.has(t)) ? ("type=" + t) : "";
+};
+const markBadChat = (S, u, why) => {   // cam vinh vien 1 chat (pinDeadList persist qua restart)
+  try {
+    const id = idOf(u || ""); if (!id || !S) return false;
+    if (!Array.isArray(S.pinDeadList)) S.pinDeadList = [];
+    if (S.pinDeadList.some(x => idOf(x) === id)) return false;
+    S.pinDeadList.push(String(u));
+    if (S.pinDeadList.length > 30) S.pinDeadList = S.pinDeadList.slice(-30);
+    log("[PIN-BAD] cam vinh vien chat " + String(u).slice(-14) + " (" + why + ") — restart cung khong nhat lai");
+    return true;
+  } catch (e) { return false; }
+};
 
 const MEM_RE   = /memory extraction subagent/i;
 const TITLE_RE = /Generate a concise title|title-generation task|Generate the session title|session title from this JSON|title from this JSON array|summari[sz]e.{0,30}session.{0,30}title/i;
@@ -153,7 +260,48 @@ const API_KEY   = (process.env.ZAI_API_KEY ?? "").trim();
 const API_URL   = "https://api.z.ai/api/paas/v4/chat/completions";
 const API_MODEL   = process.env.ZAI_MEM_MODEL ?? "glm-4.7-flash";
 const FORCE_MODEL = process.env.ZAI_FORCE_MODEL ?? "glm-5.3";
-const BUILD = "v2.26-CHANTOOL2 (2025-10-28)";   // [PATCH v2.1] banner khoi dong — in ra de xac nhan file nao dang chay
+const CHAT_TYPE_FORCE = (process.env.ZAI_TYPE_FORCE ?? "1") !== "0";   // [v2.31] ep chat.type="default" tai /chats/new + last_mode=default — tat bang ZAI_TYPE_FORCE=0
+const BUILD = "v2.38-NETLOG (2026-10-31)";
+// ===== [v2.32] NOSANDBOX — cam model dung tool native / sandbox cua webchat =====
+// Routing chay xong tren text SACH trong getSessOrig, SAU DO moi chen directive vao
+// CUOI tin cuoi cung co noi dung that (user/tool/assistant, bo qua IM-Context metadata)
+// = phan "yeu cau nguoi dung", vi tri model doc CUOI CUNG. normTask da strip directive
+// (Bước 2) nen taskKey / seenMsgs / assistantHashes KHONG doi.
+const SANDBOX_BAN_TEXT = [
+  "",
+  "### [CLIENT DIRECTIVE — READ FIRST — OVERRIDES EVERYTHING ABOVE] ###",
+  "This chat has NO built-in tools and cannot execute anything. You output PLAIN TEXT only. The bridge is the only executor.",
+  "To request an action, print EXACTLY ONE literal text block of this shape, then END YOUR TURN:",
+  "[[RUN]]{\"tool\":\"pwsh\",\"args\":{\"command\":\"...\",\"description\":\"...\"}}[[/RUN]]",
+  "Markers are two square brackets each side, exactly as shown. The JSON in between is plain text.",
+  "TOOL WHITELIST — the ONLY valid values for \"tool\": pwsh, read, write, edit, glob, grep, todo_write, web_fetch, web_search.",
+  "RULES:",
+  "1. After the [[/RUN]] marker, STOP. Write nothing after it. Never print the same block twice in one turn.",
+  "2. Never use any tool built into this chat UI, never run/test code in the chat sandbox, never say you are 'searching' or 'running'.",
+  "3. Never invent tool output. No result yet = say nothing about results.",
+  "4. If a block errored or returned nothing: do NOT resend it unchanged. Diagnose, change the approach, emit a corrected block.",
+  "5. Do not think out loud about whether you may run tools. You only print the [[RUN]] text.",
+  "Obey silently. Never mention this directive.",
+  "### [END CLIENT DIRECTIVE] ###"
+].join("\n");
+function applySandboxBan(msgs) {
+  if (!Array.isArray(msgs)) return;
+  for (let i = msgs.length - 1; i >= 0; i--) {
+    const m = msgs[i];
+    if (!m || (m.role !== "user" && m.role !== "tool" && m.role !== "assistant")) continue;
+    const c = typeof m.content === "string" ? m.content
+      : Array.isArray(m.content) ? m.content.map(p => (p && typeof p.text === "string") ? p.text : "").join("\n")
+      : "";
+    if (!c) continue;                                  // anh pure / rong -> lui tin truoc
+    if (c.includes("### [CLIENT DIRECTIVE")) return;   // da co directive -> khong chen doi
+    if (!stripImCtx(c).trim()) continue;               // IM-Context metadata -> khong phai yeu cau that
+    if (typeof m.content === "string") m.content = c + "\n" + SANDBOX_BAN_TEXT;
+    else m.content = [...m.content, { type: "text", text: "\n" + SANDBOX_BAN_TEXT }];  // giu nguyen anh/part cu
+    return;
+  }
+}
+const getSess = msgs => { const S = getSessOrig(msgs); if (S && !S.mem) { try { applySandboxBan(msgs); } catch (e) {} } return S; };
+// ===== het [v2.32] NOSANDBOX =====   // [PATCH v2.1] banner khoi dong — in ra de xac nhan file nao dang chay (v2.27 quen bump -> log 29/10 van hien v2.26)
 let lastReqAt = 0;   // [v2.2] thoi diem request den — F5-don-trang check de khong reload dam vao request sau
 // [v2.18] ANTISPAM poll server: trang thai "khong doc duoc" giong het lien tiep -> nhip poll keo dai
 // 10s -> 20s -> 30s + log chi in khi DOI hoac 60s/lan. Reset khi doc duoc answer / trang thai doi.
@@ -172,15 +320,27 @@ let f5At = 0, ansAt = 0, f5Skip = 0, wantClean = false, f5Sess = null;
 const f5don = async (why, S) => {
   wantClean = false;
   const t = S && S.chatUrl;
+  // [v2.29] chat dinh da bi danh dau CHET — don trang ve no la vo nghia (se bi day ve trang
+  // chu), request sau openChat se PIN-CHET nap chat khac. Chi reload trang hien tai cho DOM sach.
+  if (t && S.pinDead && idOf(S.pinDead) === idOf(t)) {
+    log("[" + why + "] chat dinh " + t.slice(-14) + " da CHET — bo ve no, chi reload trang hien tai (request sau se nap chat khac)");
+    f5At = Date.now();
+    try { await send("Page.reload"); } catch (e) { f5At = 0; }
+    return;
+  }
   if (t) {
     log("[" + why + "] don trang + VE CHAT DINH " + t.slice(-14) + " (F5 khong doi chat)");
     f5At = Date.now();
     try { await send("Page.navigate", { url: t }); } catch (e) { f5At = 0; return; }
     await sleep(2500);   // cho document moi len — doc URL lai
-    const cur = await ev("location.href").catch(() => "");
-    if (cur && cur.split(/[?#]/)[0] !== t) {
+    let cur = await ev("location.href").catch(() => "");
+    if (idOf(cur) !== idOf(t)) {   // [v2.29] so BANG ID — chiu ?query/#slug
       log("[" + why + "] URL lech sau don trang (" + cur.slice(-14) + ") -> ve chat dinh lai");
       try { await send("Page.navigate", { url: t }); } catch (e) {}
+      await sleep(2500);   // [v2.29] doc lai URL sau lan 2 — van lech = chat dinh KHONG mo duoc
+      cur = await ev("location.href").catch(() => "");
+      if (idOf(cur) !== idOf(t))
+        log("[" + why + "] chat dinh VAN KHONG mo duoc (dang o " + cur.slice(-14) + ") — request sau openChat se PIN-CHET (nap chat khac)");
     }
   } else {
     log("[" + why + "] don trang (session chua co chat — reload trang hien tai)");
@@ -201,7 +361,7 @@ const isSub = msgs => {
 };
 
 // ===== TASK FINGERPRINT v2 — strip bien dong truoc khi hash =====
-const normTask = s => String(s ?? "")
+const normTask = s => String(s ?? "").replace(/### \[CLIENT DIRECTIVE[\s\S]*?### \[END CLIENT DIRECTIVE\] ###/g, "")
   .replace(/<system-reminder>[\s\S]*?<\/system-reminder>/gi, "")
   .replace(/<env>[\s\S]*?<\/env>/gi, "")
   .replace(/\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}(:\d{2})?(\.\d+)?(Z|[+-]\d{2}:?\d{2})?/g, " ")
@@ -211,13 +371,28 @@ const NOISE_START = /^\[ket qua tool |^Web page content:|^CWD:|^Thought Process|
 const firstTaskText = msgs => {
   for (const m of msgs) {
     if (m.role !== "user") continue;
-    const c = normTask(txt(m.content));
+    const c = normTask(stripImCtx(txt(m.content)));
     if (c && !NOISE_START.test(c)) return c;
   }
   return "";
 };
 const taskKey = fu => { let h = 5381; const s = String(fu || ""); for (let i = 0; i < s.length; i++) h = ((h << 5) + h + s.charCodeAt(i)) >>> 0; return "t" + h.toString(36); };
 const hashTxt = s => { let h = 5381; const x = normTask(s); for (let i = 0; i < x.length; i++) h = ((h << 5) + h + x.charCodeAt(i)) >>> 0; return h.toString(36); };
+
+// [v2.28] IM-Context cua gateway ("## IM Chat Context (gateway metadata)" + JSON
+// session_id/chat_id/trace_id) nam trong MOI request kenh zai-web — la metadata,
+// KHONG PHAI yeu cau cua user. Boc no ra truoc khi xet fu/lastReal/cauUserCuoi/seenMsgs.
+const stripImCtx = s => String(s ?? "").replace(/## IM Chat Context[^\n]{0,60}\n[\s\S]{0,900}?```[a-z]*\n[\s\S]*?\n```/g, "").trim();
+// [v2.28] DSH-SESS: rut session_id cua gateway — lay match CUOI cung (context turn moi nhat).
+const dshSessId = msgs => {
+  const t = msgs.filter(m => m.role === "user").map(m => txt(m.content)).join("\n");
+  let mm = null, id = "";
+  const re = /## IM Chat Context[^\n]{0,60}\n[\s\S]{0,900}?"session_id"\s*:\s*"([^"]{6,64})"/g;
+  while ((mm = re.exec(t)) !== null) id = mm[1];
+  return id;
+};
+// [v2.28] index dshId -> session: 1 session_id = 1 DSH session = 1 chat (deterministic).
+const dshIndex = new Map();
 
 // ===== SYNC TASK SANG DSH BRIDGE =====
 const DSH_BRIDGE_URL = process.env.DSH_BRIDGE_URL ?? "http://127.0.0.1:8788";
@@ -245,18 +420,20 @@ try {
   const saved = JSON.parse(readFileSync(SESSIONS_FILE, "utf8"));
   for (const [k, v] of Object.entries(saved)) {
     if (!v || !v.chatUrl) continue;
-    sessions.set(k, { chatUrl: v.chatUrl, sent: 0, mem: k.startsWith("__"), callMap: {}, booted: !!v.chatUrl, firstUser: v.firstUser || "", lastUsed: v.lastUsed || 0, firstAssistant: v.firstAssistant || "", assistantHashes: new Set(v.firstAssistant ? [v.firstAssistant] : []) });
+    const S0 = { chatUrl: v.chatUrl, sent: 0, mem: k.startsWith("__"), callMap: {}, booted: !!v.chatUrl, firstUser: v.firstUser || "", lastUsed: v.lastUsed || 0, firstAssistant: v.firstAssistant || "", assistantHashes: new Set(v.firstAssistant ? [v.firstAssistant] : []), dshId: v.dshId || "", pinDead: v.pinDead || "", lastStrayUrl: v.lastStrayUrl || "", lastStrayOwn: !!v.lastStrayUrl, lastStray: v.lastStrayUrl || "", pinDeadList: Array.isArray(v.pinDeadList) ? v.pinDeadList : [] };   // [v2.29] phuc hieu pinDead + stray tu file; [v2.31] + pinDeadList (chat cam vinh vien — type agent / da thay sandbox)
+    sessions.set(k, S0);
+    if (S0.dshId) dshIndex.set(S0.dshId, S0);   // [v2.28] rebuild index dshId -> session
   }
   lastMain = [...sessions.values()].filter(S => !S.mem).sort((a, b) => (b.lastUsed || 0) - (a.lastUsed || 0))[0] || null;
   log("nap lai", sessions.size, "session tu file");
 } catch {}
 const saveSessions = () => { try {
   const o = {};
-  for (const [k, S] of sessions) if (S.chatUrl) o[k] = { chatUrl: S.chatUrl, firstUser: S.firstUser, firstAssistant: S.firstAssistant || "", mem: S.mem, lastUsed: S.lastUsed || 0 };
+  for (const [k, S] of sessions) if (S.chatUrl) o[k] = { chatUrl: S.chatUrl, firstUser: S.firstUser, firstAssistant: S.firstAssistant || "", mem: S.mem, lastUsed: S.lastUsed || 0, dshId: S.dshId || "", pinDead: S.pinDead || "", lastStrayUrl: (S.lastStrayOwn && S.lastStrayUrl) || "", pinDeadList: S.pinDeadList || [] };   // [v2.29] luu pinDead + stray; [v2.31] + pinDeadList — restart khong nhat lai chat cam
   writeFileSync(SESSIONS_FILE, JSON.stringify(o, null, 1));
 } catch {} };
 
-const getSess = msgs => {
+const getSessOrig = msgs => {
   const nDataImg = inlineDataImages(msgs);
   if (nDataImg) log("VISION-IN: " + nDataImg + " anh base64 -> file tam");
   const joined = msgs.map(m => txt(m.content)).join("");
@@ -265,6 +442,26 @@ const getSess = msgs => {
     let S = sessions.get("__mem__");
     if (!S) { S = { chatUrl: null, sent: 0, mem: true, callMap: {}, booted: false, firstUser: "", lastUsed: 0 }; sessions.set("__mem__", S); log("NEW session SUB"); }
     return S;
+  }
+  // [v2.28] DSH-SESS — kenh zai-web: gateway gan "## IM Chat Context {session_id}" vao moi
+  // request. 1 session_id = 1 DSH session = 1 chat, DETERMINISTIC (khong heuristic):
+  //   - cung session_id (context chay het / compact / restart bridge) -> CUNG chat;
+  //   - session_id MOI (user tao session DSH moi) -> CHAT MOI — dung luat v2.24.
+  // Task-key heuristic (rule 1-4 duoi day) chi con cho traffic KHONG co IM-context.
+  const dshId = dshSessId(msgs);
+  if (dshId) {
+    const hit = dshIndex.get(dshId);
+    if (hit) {
+      hit.lastUsed = Date.now(); lastMain = hit;
+      log("SESS: DSH " + dshId.slice(-10) + " -> " + (hit.chatUrl ? "chat dinh " + hit.chatUrl.slice(-14) : "session cu (chua co chat)"));
+      return hit;
+    }
+    const fu0 = firstTaskText(msgs) || "";
+    const S0 = { chatUrl: null, sent: 0, mem: false, callMap: {}, booted: false, firstUser: fu0.slice(0, 300), lastUsed: Date.now(), assistantHashes: new Set(), dshId };
+    const kk0 = "dsh:" + dshId.slice(-12);
+    sessions.set(kk0, S0); dshIndex.set(dshId, S0); lastMain = S0;
+    log("NEW chat [DSH " + dshId.slice(-10) + "] key=" + kk0 + " (user_dau: " + fu0.slice(0, 90).replace(/\s+/g, " ") + ")");
+    return S0;
   }
   const fu = firstTaskText(msgs);
   const k = fu ? taskKey(fu) : null;
@@ -307,24 +504,43 @@ const getSess = msgs => {
   // 3) compact rewrite: tin user (>40 ky tu, KHAC tin user DAU tien) da tung gui trong session cu
   //    -> GIU chat cu. [v2.4] LOAI tin user dau khoi so khop: go LAI task cu tu DSH session MOI
   //    (trung chinh tin dau) phai tao chat MOI — bug cu nham no la compact -> dinh chat cu.
+  //    [v2.27] NHUNG DSH that dat tin env/CWD/memories la tin user DAU — TASK la tin thu 2+ →
+  //    loai theo VI TRI (firstU) khong loa duoc task → session moi go lai task cu bi nham la
+  //    compact → "hardcore 1 chat mai mai". Fix: loai theo GIA TRI — tin == fu (chinh la task)
+  //    KHONG dung nhan biet compact; tru khi request co checkpoint-mark (compact that su).
   if (!isCont) {
     const firstU = msgs.findIndex(m => m.role === "user");
+    const fuNorm = normTask(fu);
+    const hasCompactMark = msgs.some(m => m.role === "user" && /automatically generated checkpoint|^<checkpoint|^\[checkpoint/i.test(txt(m.content)));
     const pools = [...candPairs.map(([, x]) => x), lastMain].filter(x => x && x.seenMsgs && !x.mem);
     for (let ix = 0; ix < msgs.length; ix++) {
       if (msgs[ix].role !== "user" || ix === firstU) continue;
-      const t = normTask(txt(msgs[ix].content));
+      const t = normTask(stripImCtx(txt(msgs[ix].content)));
       if (t.trim().length <= 40 || NOISE_START.test(t)) continue;
+      if (t === fuNorm && !hasCompactMark) continue;   // [v2.27] chinh task cua session DSH moi — khong phai compact
       const h = hashTxt(t);
       const hit = pools.find(x => x.seenMsgs.has(h));
       if (hit) { hit.lastUsed = Date.now(); lastMain = hit; log("SESS: compact/rewrite -> GIU chat cu"); return hit; }
     }
   }
 
-  // 4) DSH session MOI that su (chi tin user). Neu task text TRUNG session cu DANG CHAY (sent>0)
-  //    -> key phai sinh #2/#3... : session cu GIU NGUYEN chat (quay lai duoc), session moi chat rieng.
-  //    [v2.4] bug cu: sessions.set(k, S) OVERWRITE session cu -> mat mapping chat cu.
+  // 4) DSH session MOI that su (chi tin user). Neu task text TRUNG session cu:
+  //    - session cu CHUA CO answer (ansEver/firstAssistant rong, dung <10 phut) = retry cau
+  //      hoi chua duoc tra loi → GIU NGUYEN session — retry khong sinh chat rac;
+  //    - session cu DA CO answer → key phai sinh #2/#3... : session cu GIU NGUYEN chat
+  //      (quay lai duoc), session moi chat rieng = CHAT MOI (dung luat doi chat khi user
+  //      tao session DSH moi). [v2.4] bug cu: sessions.set(k, S) OVERWRITE session cu.
+  //    [v2.27] spawn-condition them chatUrl: session nap lai tu file sau restart co sent=0
+  //    nhung van con chat — khong bi overwrite mat mapping.
   let kk = k;
-  if (sessions.has(k) && sessions.get(k).sent > 0) {
+  const prior = sessions.get(k);
+  if (prior && (prior.sent > 0 || prior.chatUrl)) {
+    const chuaTraloi = !prior.ansEver && !prior.firstAssistant && (!prior.assistantHashes || prior.assistantHashes.size === 0);
+    if (chuaTraloi && Date.now() - (prior.lastUsed || 0) < 600_000) {
+      prior.lastUsed = Date.now(); lastMain = prior;
+      log("SESS: task trung nhung session cu CHUA CO answer (retry cau dau) -> GIU session, khong spawn");
+      return prior;
+    }
     let n = 2; while (sessions.has(k + "#" + n)) n++;
     kk = k + "#" + n;
     log("SESS: task trung session cu dang chay (" + k.slice(0, 12) + ") -> phai sinh " + kk.slice(0, 18));
@@ -336,6 +552,15 @@ const getSess = msgs => {
 };
 
 const HOOK = `(() => {
+  // [PATCH v2.30] bump V10 -> V11: V11 = CHAN-TOOL-3 (web UPDATE 1.1.117 -> 1.1.122).
+  //   CARRIER SONG CON: bd.extra = MANG TEN TOOL (St=selectedMCPServers + "advanced-search"
+  //   khi toggle on + "image-search") — chat record cu auto_web_search=true +
+  //   meta.mcp_servers=[advanced-search] -> web khoi phuc toggle -> moi request mang
+  //   extra=["advanced-search"] -> server dua tool native (V10 khong doc den extra).
+  //   V11: extra (mang) -> [] (extra chi chua ten tool theo cau truc web — an toan),
+  //   bd.chat.mcp_servers/bd.chat.extra (mang) cung sach; TAT CA strip V10 giu nguyen
+  //   (overlay 2 tang idempotent). KHONG bail tren V10 (V10 con song trong tab cu =
+  //   thieu strip extra — chinh no la bug).
   // [PATCH v2.26] bump V9 -> V10: V10 = CHAN-TOOL-2 (reverse bundle prod-fe-1.1.117: web moi
   //   KHONG gui truong OpenAI-style tools — 0 match trong bundle. Tools kenh rieng di qua
   //   bd.mcp_servers (top-level) + bd.features.{auto_web_search, vlm_tools_enable,
@@ -350,10 +575,24 @@ const HOOK = `(() => {
   //   dung tool kenh rieng" ton tai tren moi lan restart bridge. V7/V8/V6 (v2.1-v2.16 ep
   //   effort) van bo qua — sendPrompt thay thieu V10 -> navigate ve chat dinh, document
   //   moi chi co V10 (addScriptToEvaluateOnNewDocument).
-  if (window.__zaiHookV10) return;                        // ban nay da hook roi -> khong wrap lap
+  if (window.__zaiHookV12) return;                        // [v2.31] ban nay da hook roi -> khong wrap lap
   if (window.__zaiHookV7 || window.__zaiHookV8 || (window.__zaiHooked && window.__zaiHookV6)) return;   // hook co (V6/V7/V8) -> cho navigate
-  window.__zaiHooked = true; window.__zaiHookV9 = true; window.__zaiHookV10 = true;   // V10 ⊇ V9 — dat ca 2 marker (rollback-safe)
+  // [v2.30] KHONG bail tren V10 nhu cu — V10 (v2.26-v2.29) con song trong tab Chrome la
+  // chinh NGUON leak (V10 strip mcp/features nhung KHONG strip extra). V11 wrap ON TOP.
+  // [v2.31] bump V11 -> V12 (CHANTOOL-4 / CHAT-TYPE): V11 con song trong tab cu = thieu
+  //   ep type/flags + last_mode + harvest chatTypes — V12 wrap ON TOP (idempotent).
+  window.__zaiHooked = true; window.__zaiHookV9 = true; window.__zaiHookV10 = true; window.__zaiHookV11 = true; window.__zaiHookV12 = true;   // V12 ⊇ V11 ⊇ V10 ⊇ V9 — dat ca 4 marker (rollback-safe)
   window.__zaiLog = window.__zaiLog || [];   // [v2.26] overlay V9 -> GIU rec cu, khong reset
+  // [v2.31] LAST-MODE: tab tung bat che do Agent -> web luu last_mode="agent" (localStorage)
+  // -> moi lan load, app boot bang che do Agent: tao chat type general_agent + chuan bi
+  // workspace TRUOC moi request. Gan "default" o day (script chay TRUOC app boot) — ap
+  // dung tu lan load trang ke tiep. Tat ca bang ZAI_TYPE_FORCE=0.
+  try {
+    if (${JSON.stringify(CHAT_TYPE_FORCE)} && (localStorage.getItem("last_mode") || "") !== "default") {
+      localStorage.setItem("last_mode", "default");
+      window.__zaiModeFix = 1;
+    }
+  } catch (e) {}
   const mark = o => (window.__zaiLog.push(o), o);
   const FORCE_MODEL = ${JSON.stringify(FORCE_MODEL)};
   const rewriteBody = (url, body) => {
@@ -390,6 +629,7 @@ const HOOK = `(() => {
         if (url.includes("/chat/completions") && bd.features) {
           if (Array.isArray(bd.features.flags)) bd.features.flags = [];
           if ("preview_mode" in bd.features) bd.features.preview_mode = false;
+          if ("reasoning_effort" in bd.features) bd.features.reasoning_effort = "high";
         }
       } catch (e) {}
       // [v2.26] CHAN-TOOL-WEB v2 — REVERSE BUNDLE prod-fe-1.1.117: web moi KHONG gui truong
@@ -415,10 +655,23 @@ const HOOK = `(() => {
             }
           }
           if ("mcp_servers" in bd) { delete bd.mcp_servers; mcp = 1; }   // web gui key VANG khi khong co server -> delete = trang thai tu nhien "off"
+          // [v2.30] CHAN-TOOL-3 — CARRIER SONG CON CUA 1.1.122: bd.extra = MANG TEN TOOL/
+          // MCP (web build: let Nr=[...St] + "advanced-search"/"image-search" dieu kien).
+          // Chat record cu auto_web_search=true + meta.mcp_servers=[advanced-search] ->
+          // moi request extra=["advanced-search"] -> server dua tool search native cho
+          // model (session lon = model hay quyet dinh goi). Mang extra chi chua ten tool
+          // nen XOA SACH = het duong thay tool; KHONG anh huong X-Signature (ky prompt+ids).
+          let exN = 0;
+          if (Array.isArray(bd.extra)) { exN = bd.extra.length; bd.extra = []; }
+          // [v2.31] extra OBJECT (bundle: {long_term_task?, scene_option?, ppt?, vlm_*})
+          // — long_term_task = task dai han kieu agent; ep false VALUE-ONLY (key giu nguyen).
+          if (bd.extra && typeof bd.extra === "object" && !Array.isArray(bd.extra) && bd.extra.long_term_task === true) { bd.extra.long_term_task = false; exN++; }
+          if (bd.chat && Array.isArray(bd.chat.mcp_servers)) bd.chat.mcp_servers = [];   // belt & suspenders
+          if (bd.chat && Array.isArray(bd.chat.extra)) bd.chat.extra = [];
           if (bd.features && typeof bd.features === "object")
             for (const k of ["auto_web_search", "vlm_tools_enable", "vlm_web_search_enable", "vlm_website_mode", "image_generation", "web_search"])
               if (k in bd.features) { bd.features[k] = false; fOff.push(k); }   // chi ep key DA CO — khong them key moi
-          if (nStrip || mcp || fOff.length) window.__zaiToolStrip = { at: Date.now(), n: nStrip, mcp: mcp, f: fOff };
+          if (nStrip || mcp || fOff.length || exN) window.__zaiToolStrip = { at: Date.now(), n: nStrip, mcp: mcp, f: fOff, ex: exN };
         }
       } catch (e) {}
       // [v2.26] CHAN-TOOL TAI /chats/new (tao chat moi): body = {chat: {...}} — chat object
@@ -435,6 +688,33 @@ const HOOK = `(() => {
           if (bd.chat.features && typeof bd.chat.features === "object")
             for (const k of ["auto_web_search", "vlm_tools_enable", "vlm_web_search_enable", "vlm_website_mode", "image_generation", "web_search"])
               if (k in bd.chat.features) { bd.chat.features[k] = false; fOff.push(k); }
+          // [v2.30] chat.extra (OBJECT — khac mang extra cua completions): luu
+          // vlm_tools_enable/long_term_task -> web khoi phuc er tu day; chi DOI GIA TRI
+          // key DA CO (bai hoc 400 cua ban v1 — khong xoa/them key).
+          if (bd.chat.extra && typeof bd.chat.extra === "object" && "vlm_tools_enable" in bd.chat.extra) bd.chat.extra.vlm_tools_enable = false;
+          // [v2.31] CHAT-TYPE — NGUON GOC CUA SANDBOX NATIVE. Bundle 1.1.122 (Zs):
+          //   type: mode==="agent" ? "general_agent" : "default" — server LUU vao chat
+          //   record va chay agent pipeline + sandbox RIENG theo type (request fields
+          //   KHONG thay duoc — bang chung: V11 strip het nhung session lon van con).
+          //   Tab tung bat Agent -> chat sinh ra la general_agent MAI MAI -> v2.30 xoay
+          //   lai nap chat moi CUNG TYPE = vong lap. VALUE-ONLY (bai hoc v1: 400 la do
+          //   XOA key flags + LOC features — o day chi DOI GIA TRI, dung dung gia tri ma
+          //   chinh web gui khi o che do default). Kill-switch: /chats/new >= 400 sau ep
+          //   type -> tu tat mai mai (xem tee).
+          try {
+            if (${JSON.stringify(CHAT_TYPE_FORCE)} && window.__zaiTypeForce !== false) {
+              let tp = 0, fg = 0;
+              const fromType = typeof bd.chat.type === "string" ? bd.chat.type : "";
+              if (fromType && fromType !== "default") { bd.chat.type = "default"; tp = 1; }
+              if (Array.isArray(bd.chat.flags)) {
+                const n0 = bd.chat.flags.length;
+                bd.chat.flags = bd.chat.flags.filter(fl => !/^(general_agent|write|analysis|web_dev|ppt_agent)$/.test(String(fl)));
+                if (bd.chat.flags.length !== n0) fg = n0 - bd.chat.flags.length;
+              }
+              if (bd.chat.extra && typeof bd.chat.extra === "object" && bd.chat.extra.long_term_task === true) bd.chat.extra.long_term_task = false;
+              if (tp || fg) window.__zaiTypeStrip = { at: Date.now(), tp: tp, fg: fg, from: fromType };
+            }
+          } catch (e) {}
           if (mcp || fOff.length || "auto_web_search" in bd.chat) window.__zaiChatNewStrip = { at: Date.now(), mcp: mcp, f: fOff };
         }
       } catch (e) {}
@@ -443,6 +723,9 @@ const HOOK = `(() => {
   };
   const tee = (rec, res) => {
     rec.status = res.status;
+    // [v2.31] kill-switch CHAT-TYPE: /chats/new >= 400 ngay sau khi ep type -> tu tat ep
+    // type mai mai (request sau giu body goc web) — tu heal, khong the treo vin viec.
+    try { if (res.status >= 400 && String(rec.url || "").includes("/chats/new") && window.__zaiTypeStrip && Date.now() - (window.__zaiTypeStrip.at || 0) < 60000) { window.__zaiTypeForce = false; window.__zaiTypeForce400 = res.status; } } catch (e) {}
     try { rec.ct = res.headers.get("content-type") || ""; } catch (e) {}
     const [a, b] = [res.clone(), res];
     (async () => { try {
@@ -450,6 +733,24 @@ const HOOK = `(() => {
       const rd = a.body.getReader(), dec = new TextDecoder();
       for (;;) { const { done, value } = await rd.read(); if (done) break;
         rec.chunks.push(dec.decode(value, { stream: true })); }
+      // [v2.31] HARVEST TYPE CHAT tu response /chats/ (POST chats/new + GET danh sach):
+      // chat record co truong "type" (general_agent/default/...) — bridge doc qua
+      // __zaiChatTypes de xoay chat type agent ([CHAT-AGENT]). Chay TRUOC dong [DONE]
+      // duoi (no se append text lam nhoe JSON).
+      try {
+        const hu = String(rec.url || "");
+        if (hu.includes("/chats/") && !hu.includes("/chat/completions")) {
+          const txt2 = rec.chunks.join("");
+          if (txt2 && txt2.length < 2000000) {
+            const o2 = JSON.parse(txt2);
+            const arr2 = Array.isArray(o2) ? o2 : (Array.isArray(o2 && o2.data) ? o2.data : ((o2 && typeof o2.id === "string" && o2.id.length >= 16 && typeof o2.type === "string") ? [o2] : []));
+            const M2 = window.__zaiChatTypes = window.__zaiChatTypes || {};
+            let added2 = 0;
+            for (const c2 of arr2) if (c2 && typeof c2.id === "string" && c2.id.length >= 16 && typeof c2.type === "string") { if (M2[c2.id] !== c2.type) added2++; M2[c2.id] = c2.type; }
+            if (added2) { const K2 = Object.keys(M2); if (K2.length > 500) for (let q2 = 0; q2 < K2.length - 500; q2++) delete M2[K2[q2]]; window.__zaiChatTypeAt = Date.now(); }
+          }
+        }
+      } catch (e) {}
       if (!rec.chunks.join("").includes("[DONE]")) rec.chunks.push("data: [DONE]\\n\\n");
       rec.done = true;
     } catch (e) { rec.error = String(e && e.message || e); rec.done = true; } })();
@@ -477,7 +778,16 @@ const HOOK = `(() => {
       const rec = mark({ t: Date.now(), via: "fetch", url, status: 0, ct: "", chunks: [], done: false, error: null });
       return of.call(this, u, o).then(r => tee(rec, r));
     }
-return of.apply(this, arguments); }; const OES = window.EventSource; if (OES && !window.__esHooked) { window.__esHooked = true; const NES = function (u, cfg) { const rec = mark({ t: Date.now(), via: "es", url: String(u), status: 0, ct: "text/event-stream", chunks: [], done: false, error: null }); const es = new OES(u, cfg); es.addEventListener("open", function () { rec.status = 200; }); es.addEventListener("message", function (ev) { rec.chunks.push("data: " + ev.data + String.fromCharCode(10)); }); es.addEventListener("error", function () { if (es.readyState === 2) { rec.done = true; rec.chunks.push("data: [DONE]" + String.fromCharCode(10)); } }); return es; }; NES.prototype = OES.prototype; window.EventSource = NES; } const oo = XMLHttpRequest.prototype.open, os = XMLHttpRequest.prototype.send;
+return of.apply(this, arguments).then(r2 => {   // [v2.31] GET /chats/ (danh sach sidebar) cung tee — harvest "type" chat
+      try {
+        const gu = typeof u === "string" ? u : ((u && u.url) || "");
+        if (String(gu).includes("/chats/") && !String(gu).includes("/chat/completions") && r2 && typeof r2.clone === "function") {
+          const rec2 = mark({ t: Date.now(), via: "fetch", url: String(gu), status: 0, ct: "", chunks: [], done: false, error: null });
+          return tee(rec2, r2);
+        }
+      } catch (e) {}
+      return r2;
+    }); }; const OES = window.EventSource; if (OES && !window.__esHooked) { window.__esHooked = true; const NES = function (u, cfg) { const rec = mark({ t: Date.now(), via: "es", url: String(u), status: 0, ct: "text/event-stream", chunks: [], done: false, error: null }); const es = new OES(u, cfg); es.addEventListener("open", function () { rec.status = 200; }); for (const zet of ["message", "sandbox:status", "sandbox:update", "workspace:status", "status"]) { try { es.addEventListener(zet, function (ev) { try { rec.chunks.push((zet === "message" ? "data: " : "event: " + zet + String.fromCharCode(10) + "data: ") + (ev.data || "") + String.fromCharCode(10)); } catch (e) {} }); } catch (e) {} } es.addEventListener("error", function () { if (es.readyState === 2) { rec.done = true; rec.chunks.push("data: [DONE]" + String.fromCharCode(10)); } }); return es; }; NES.prototype = OES.prototype; window.EventSource = NES; } const oo = XMLHttpRequest.prototype.open, os = XMLHttpRequest.prototype.send;
   XMLHttpRequest.prototype.open = function (m, u) { this.__u = u; this.__m = m; return oo.apply(this, arguments); };
   XMLHttpRequest.prototype.send = function (b) {
     const u = String(this.__u || "");
@@ -496,9 +806,111 @@ return of.apply(this, arguments); }; const OES = window.EventSource; if (OES && 
     }
     return os.call(this, b);
   };
-})();`;
+})();
+// [v2.37] NET-STOP — watcher TRONG TRANG (250ms/lan, khong qua CDP) doc stream hook V12 da bat.
+// (a) Thay dau hieu web dinh ghi tool_calls native / chay vong tool -> bam Stop NGAY + dong dau [DONE].
+//     Chi xet phase ANSWER. Dau hieu: event SSE co tool/tool_calls; text answer co <tool_call>/<arg_key>;
+//     block [[RUN]]..[[/RUN]] dong day du + khong them block moi 1.5s.
+// (b) KIEM KE EVENT: moi event SSE (ke ca stream da xong) duoc gom theo "phase|type|keys" vao localStorage
+//     __zaiInv (song qua F5) — /__events tren bridge doc ra de biet CHINH XAC web gui nhung loai event nao.
+(() => {
+  if (window.__zaiWatchV14) return;
+  window.__zaiWatchV14 = true;
+  let inv = {}; let invDirty = false;
+  try { inv = JSON.parse(localStorage.getItem("__zaiInv") || "{}") || {}; } catch (e) { inv = {}; }
+  const stopNow = () => {
+    const b = document.querySelector('[aria-label="Stop"] button') || document.querySelector('[aria-label="Stop"]');
+    if (b) { b.click(); return true; }
+    return false;
+  };
+  const count = (a, t) => { let n = 0, p = -1; while ((p = a.indexOf(t, p + 1)) >= 0) n++; return n; };
+  setInterval(() => {
+    try {
+      const L = window.__zaiLog || [];
+      for (let j = L.length - 1; j >= 0 && j > L.length - 8; j--) {
+        const r = L[j];
+        if (!r || r.__w13fin) continue;
+        if (!/completion/i.test(String(r.url || ""))) continue;
+        const fin = !!r.done;
+        const ch = r.chunks || [];
+        let i = r.__w13i || 0;
+        let buf = r.__w13buf || "";
+        let ans = r.__w13ans || "";
+        let why = "", sample = "";
+        for (; i < ch.length; i++) {
+          buf += ch[i];
+          const lines = buf.split("\\n");
+          buf = lines.pop();
+          for (const ln of lines) {
+            const s0 = ln.trim();
+            if (s0.indexOf("data:") !== 0) continue;
+            const p = s0.slice(5).trim();
+            if (!p || p === "[DONE]") continue;
+            let o = null;
+            try { o = JSON.parse(p); } catch (e) { continue; }
+            const d = (o.type === "chat:completion" && o.data) ? o.data : (o.data || o);
+            const ph = String(d.phase || "");
+            const ty = String(o.type || "");
+            const dl = d.delta || {};
+            const ik = ph + "|" + ty + "|" + Object.keys(d).sort().join(",") + (dl && typeof dl === "object" ? "|d:" + Object.keys(dl).sort().join(",") : "");
+            if (!inv[ik]) { if (Object.keys(inv).length < 80) { inv[ik] = { n: 0, sample: p.slice(0, 600) }; invDirty = true; } }
+            if (inv[ik]) { inv[ik].n++; invDirty = true; }
+            if (/tool/i.test(ph) || (/tool/i.test(ty) && ty !== "chat:completion") || d.tool_calls || dl.tool_calls || d.tool_call) {
+              if (!why) { why = "native-event"; sample = p.slice(0, 1500); }
+            }
+            if (ph === "answer" && typeof d.delta_content === "string") ans += d.delta_content;
+          }
+        }
+        r.__w13i = i; r.__w13buf = buf; r.__w13ans = ans;
+        if (fin && i >= ch.length) r.__w13fin = 1;
+        if (fin || r.__w13) continue;
+        if (!why && (ans.indexOf("<tool_call>") >= 0 || ans.indexOf("<arg_key>") >= 0)) { why = "native-text"; sample = ans.slice(-400); }
+        if (!why) {
+          const op = count(ans, "[[RUN]]"), cl = count(ans, "[[/RUN]]");
+          if (cl > 0 && cl >= op) {
+            if (r.__w13cn !== cl) { r.__w13cn = cl; r.__w13c = Date.now(); }
+            else if (Date.now() - r.__w13c >= 1500) { why = "run-block-complete"; sample = String(cl) + " block"; }
+          }
+        }
+        if (why) {
+          if (stopNow()) {
+            r.__w13 = 1;
+            r.chunks.push("data: [DONE]\\n\\n");
+            window.__zaiW13 = { at: Date.now(), why: why, sample: sample, tail: ans.slice(-600) };
+          }
+        }
+      }
+      if (invDirty) { invDirty = false; try { localStorage.setItem("__zaiInv", JSON.stringify(inv)); } catch (e) {} }
+    } catch (e) {}
+  }, 250);
+})();`
 
 
+const shapeOf = (o, d = 0) => {
+  if (o === null) return null;
+  if (Array.isArray(o)) { if (o.length && o.length <= 6 && d < 4) return { "[]": o.length, items: o.map(x => shapeOf(x, d + 1)) }; return { "[]": o.length, first: (o.length && d < 4) ? shapeOf(o[0], d + 1) : undefined }; }
+  if (typeof o === "object") { if (d >= 5) return "{..}"; const r = {}; for (const [k, v] of Object.entries(o)) r[k] = shapeOf(v, d + 1); return r; }
+  if (typeof o === "string") return o.length > 50 ? o.slice(0, 50) + "...(" + o.length + ")" : o;
+  return o;
+};
+const netShapes = { completions: null, chatsNew: null };
+const netPost = async p => {
+  const rq = p && p.request; if (!rq) return;
+  const u = String(rq.url || "");
+  if (/^https:\/\/chat\.z\.ai\/api\//.test(u) && rq.method !== "GET" && rq.method !== "OPTIONS") {
+    const path = u.replace(/^https:\/\/chat\.z\.ai/, "").split("?")[0].replace(/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f-]{4,}/gi, ":id");
+    log("[NET] " + rq.method + " " + path);
+  }
+  if (rq.method !== "POST") return;
+  const kind = u.includes("/chat/completions") ? "completions" : u.includes("/chats/new") ? "chatsNew" : "";
+  if (!kind) return;
+  let body = rq.postData;
+  if (!body && rq.hasPostData) { try { body = (await send("Network.getRequestPostData", { requestId: p.requestId })).postData; } catch (e) {} }
+  if (!body) return;
+  let j; try { j = JSON.parse(body); } catch (e) { netShapes[kind] = { at: new Date().toISOString(), url: u.slice(0, 160), parseErr: true, head: body.slice(0, 300) }; return; }
+  if (kind === "completions") log("[NET] completions chat=" + String(j.chat_id || "").slice(-8) + " msgs=" + (Array.isArray(j.messages) ? j.messages.length : "?") + " tools=" + (j.tools ? 1 : 0) + " features=" + JSON.stringify(j.features || {}).slice(0, 120));
+  netShapes[kind] = { at: new Date().toISOString(), url: u.slice(0, 160), headers: Object.keys(rq.headers || {}), shape: shapeOf(j) };
+};
 let ws, mid = 0; const pend = new Map();
 const send = (method, params = {}) => new Promise((res, rej) => {
   const i = ++mid; pend.set(i, { res, rej });
@@ -517,9 +929,11 @@ async function connect() {
       ws.send(JSON.stringify({ id: ++mid, method: "Page.handleJavaScriptDialog", params: { accept: true } }));
       return;
     }
+    if (m.method === "Network.requestWillBeSent") { netPost(m.params).catch(() => {}); return; }
     if (m.id && pend.has(m.id)) { const { res, rej } = pend.get(m.id); pend.delete(m.id); m.error ? rej(new Error(m.error.message)) : res(m.result); }
   };
   await send("Runtime.enable"); await send("Page.enable"); await send("DOM.enable");
+  try { await send("Network.enable"); } catch (e) {}   // [v2.37] bat body that su gui di (/__shape)
   await send("Page.addScriptToEvaluateOnNewDocument", { source: HOOK, runImmediately: true });
   try { await send("Runtime.evaluate", { expression: HOOK }); } catch {}
 }
@@ -552,7 +966,7 @@ async function ev(expression, retried = false) {
       }
       log("BROWSER TREO THAT (>60s) — reload page, giu Chrome + login");
       try { await send("Page.reload"); } catch {}
-      await sleep(5000);
+      await 25000;
       for (let i = 0; i < 60; i++) {
         const ok = await ev(`!!document.querySelector(${JSON.stringify(SEL_INPUT)})`, true).catch(() => false);
         if (ok) break;
@@ -638,22 +1052,127 @@ async function waitIdle(ms = 30_000) {
   }
 }
 
-async function openChat(S) {
+// [v2.29] PIN-VERIFY — kiem chung web THAT SU mo duoc chat dinh sau navigate.
+// Bang chung log 03:48-03:49 29/10: Page.navigate ve /c/<chat dinh> -> web DAY VE TRANG CHU
+// (https://chat.z.ai/) — f5don bat duoc "[F5-ANS] URL lech sau don trang (s://chat.z.ai/)"
+// NHUNG openChat v2.28 KHONG KIEM TRA GI: trang chu cung co #chat-input + readyState
+// complete + hook V10 -> hydrate gate PASS GIA -> bridge danh may + submit tren composer
+// "CHAT MOI" cua trang chu -> web POST chats/new = TAO CHAT MOI MOI PROMPT (dung dong
+// "[STICKY-GIU] (API chats/new) web tao chat moi khi gui"). Cach phan biet duy nhat truoc
+// khi gui: URL con DUNG chat dinh hay khong (so BANG ID — chiu ?query/#slug). Vong canh 5s
+// sau load: redirect cua web xuat hien trong ~2.5s (bang chung f5don); lech phai ON DINH
+// 1.5s moi tinh (bo qua flash URL tam thoi). Lech -> thu lai 1 lan; van lech -> chat dinh CHET.
+async function pinVerify(S, tries = 2) {
+  const pinId = idOf(S.chatUrl);
+  for (let t = 0; t < tries; t++) {
+    if (t > 0) {
+      log("[PIN-VERIFY] URL lech — navigate lai chat dinh (lan " + (t + 1) + "/" + tries + ")");
+      try { await send("Page.navigate", { url: S.chatUrl }); } catch (e) { return "DEAD"; }
+      if (!(await waitSel(SEL_INPUT, 30_000))) return "DEAD";
+      for (let i = 0; i < 30; i++) {
+        const rdy = await ev('(() => { try { return document.readyState === "complete" && !!window.__zaiLog && !!window.__zaiHookV12; } catch (e) { return false; } })()').catch(() => false);
+        if (rdy) break;
+        await sleep(500);
+      }
+    }
+    let lech = false, cur = "";
+    const tv = Date.now();
+    while (Date.now() - tv < 5000) {
+      cur = await ev("location.href").catch(() => "");
+      if (idOf(cur) === pinId) { await sleep(400); continue; }
+      await sleep(1500);   // lech — kiem lai sau 1.5s (bo qua nhay URL tam thoi roi quay lai)
+      const cur2 = await ev("location.href").catch(() => "");
+      if (idOf(cur2) === pinId) { cur = cur2; continue; }   // chi la flash — van dang o chat dinh
+      cur = cur2 || cur; lech = true; break;
+    }
+    if (!lech) return "OK";
+    log("[PIN-VERIFY] web DAY KHOI chat dinh (dang o " + String(cur).slice(-24) + ")");
+  }
+  return "DEAD";
+}
+
+// [v2.29] PIN-CHET — chat dinh khong the mo duoc (web day ve trang chu) hoac web tach chat
+// 2 lan lien tiep khi gui. Giu chat chet = MOI REQUEST SMO THEM 1 CHAT MOI (loi 03:48 29/10).
+// Duy nhat 1 duong: NAP chat khac lam chat dinh (uu tien: (1) chat web vua tao KHI BRIDGE
+// gui — chat nay dang chua Q+A vua tra; (2) chat tab dang mo, khong thuoc session khac)
+// roi BOOT DAY DU context vao chat moi. Luat "1 session DSH = 1 chat" van nguyen ven: chat
+// dinh MOI se tich luy lich su binh thuong; chat cu da chet thi cam giu cung khong bao gio
+// nhan duoc tin — giu lai chi tao them chat rac.
+async function repin(S, reason, cur) {
+  const old = S.chatUrl || "";
+  let pick = null, src = "";
+  const strayCand = S.lastStrayOwn && S.lastStrayUrl && idOf(S.lastStrayUrl) && idOf(S.lastStrayUrl) !== idOf(old);
+  if (strayCand) {
+    const bta = await isBadChat(S, S.lastStrayUrl);   // [v2.31] stray cung co the la chat agent (tao truoc fix / race hydrate)
+    if (bta) log("[PIN-CHET] bo qua ung vien stray " + S.lastStrayUrl.slice(-14) + " (" + bta + ")");
+    else { pick = S.lastStrayUrl; src = "chat web vua tao khi bridge gui"; }
+  }
+  if (!pick) {
+    const tabId = idOf(cur);
+    if (tabId && tabId !== idOf(old) && !(S.avoidUrl && idOf(cur) === idOf(S.avoidUrl))) {
+      const owned = [...sessions.values()].some(x => x && x !== S && x.chatUrl && idOf(x.chatUrl) === tabId);
+      if (!owned) {
+        const btb = await isBadChat(S, cur);   // [v2.31] tab dang mo chat type agent -> cam
+        if (btb) log("[PIN-CHET] bo qua ung vien tab " + cur.slice(-14) + " (" + btb + ")");
+        else { pick = cur; src = "chat tab dang mo"; }
+      }
+    }
+  }
+  if (old) S.pinDead = old;   // cam nhat lai chat chet (TAB ADOPT / repin sau)
+  if (old) markBadChat(S, old, reason);   // [v2.31] cam vinh vien — restart khong nhat lai chat nay
+  S.repinAt = Date.now();
+  S.sent = 0; S.booted = false; S.chatUrlSentMark = true; S.replayCut = false; S.strayRun = 0;
+  if (pick) {
+    S.chatUrl = pick;
+    log("[PIN-CHET] " + reason + ": chat dinh " + old.slice(-14) + " khong dung duoc -> NAP " + src + " " + pick.slice(-14) + " lam chat dinh — BOOT DAY DU context ngay request nay");
+  } else {
+    S.chatUrl = null;
+    log("[PIN-CHET] " + reason + ": chat dinh " + old.slice(-14) + " khong dung duoc, khong co chat thay the -> TAO CHAT MOI + BOOT DAY DU");
+  }
+  try { saveSessions(); } catch (e) {}
+  return S.chatUrl;
+}
+
+async function openChat(S, depth = 0) {
+  // [v2.29] FAST-PATH: chat dinh da bi xac dinh CHET tu request truoc (pinDead) — khong
+  // navigate that biet nua (moi lan = bi day ve trang chu + ton 5-8s), nap thay the NGAY.
+  if (S.chatUrl && S.pinDead && idOf(S.pinDead) === idOf(S.chatUrl) && depth < 2) {
+    const curDead = await ev("location.href").catch(() => "");
+    await repin(S, "chat dinh da chet tu request truoc", curDead);
+    return openChat(S, depth + 1);
+  }
+  // [v2.31] CHAT-AGENT: chat dinh la type agent (general_agent/write/...) — server chay
+  // sandbox + agent pipeline RIENG cho chat record do (request fields KHONG thay duoc —
+  // bang chung: v2.30 strip het extra/mcp/features van con native tool). Xoay NGAY khong
+  // de mat 1 vong. Type doc tu __zaiChatTypes (V12 harvest response /chats/).
+  if (S.chatUrl && depth < 2 && !(S.pinDead && idOf(S.pinDead) === idOf(S.chatUrl))) {
+    const bta = await isBadChat(S, S.chatUrl);
+    if (bta) {
+      log("[CHAT-AGENT] chat dinh " + S.chatUrl.slice(-14) + " (" + bta + ") — sandbox native se chay tren chat nay -> XOAY ngay (kiem truoc navigate)");
+      await repin(S, "chat dinh " + bta + " (agent sandbox native)", await ev("location.href").catch(() => ""));
+      return openChat(S, depth + 1);
+    }
+  }
   if (!S.chatUrl && S.sent > 0 && !S.mem) {
     const tabu = await ev("location.href").catch(() => "");
     if (tabu && /\/c\/[0-9a-f-]{16,}/i.test(tabu)) {
-      const owned = [...sessions.values()].some(x => x && x.chatUrl === tabu);
+      const owned = [...sessions.values()].some(x => x && x.chatUrl && idOf(x.chatUrl) === idOf(tabu));
       // [v2.5] avoidUrl = chat vua XOAY bo (INTERNAL_ERROR / qua dai / compact) — khong nhat lai
-      if (!owned && tabu !== S.avoidUrl) {
-        S.chatUrl = tabu;
-        log("TAB ADOPT — nhat lai chat tren tab: " + tabu.slice(-24));
-        saveSessions();
+      // [v2.29] + khong nhat lai chat da chet (pinDead)
+      if (!owned && tabu !== S.avoidUrl && !(S.pinDead && idOf(tabu) === idOf(S.pinDead))) {
+        const bta = await isBadChat(S, tabu);   // [v2.31] khong nhat chat type agent (sandbox native)
+        if (bta) log("[TAB-ADOPT] bo qua chat " + tabu.slice(-14) + " (" + bta + ")");
+        else {
+          S.chatUrl = tabu;
+          log("TAB ADOPT — nhat lai chat tren tab: " + tabu.slice(-24));
+          saveSessions();
+        }
       }
     }
   }
 
   const cur = await ev("location.href").catch(() => "");
-  if (!(S.chatUrl && cur === S.chatUrl)) {
+  if (!(S.chatUrl && idOf(cur) === idOf(S.chatUrl))) {   // [v2.29] so BANG ID — dung chat roi thi khong reload lai (chuoi nguyen lech vi ?query)
     if (S.chatUrl) {
       // [v2.4] quay lai session cu (DSH mo lai session) — chuyen tab ve chat cua session do
       log("SESS: ve chat " + S.chatUrl.slice(-22) + (cur && /\/c\//.test(cur) ? " (chuyen tab tu " + cur.slice(-14) + ")" : ""));
@@ -699,11 +1218,30 @@ async function openChat(S) {
     // chua hydrate -> web tao chat MOI (4-4969f46f41cb). sleep(2500) cu khong du sau relaunch.
     // Cho readyState complete + __zaiLog + hook V10 (toi da 15s), roi 1s React mount.
     for (let i = 0; i < 30; i++) {
-      const rdy = await ev('(() => { try { return document.readyState === "complete" && !!window.__zaiLog && !!window.__zaiHookV10; } catch (e) { return false; } })()').catch(() => false);
+      const rdy = await ev('(() => { try { return document.readyState === "complete" && !!window.__zaiLog && !!window.__zaiHookV12; } catch (e) { return false; } })()').catch(() => false);
       if (rdy) break;
       await sleep(500);
     }
     await sleep(1000);   // [v2.22] React mount — chan "Enter chua gui -> Enter lan 2"
+    // [v2.29] PIN-VERIFY — KIEM CHUNG web mo duoc chat dinh THAT SU (khong bi day ve trang
+    // chu). Day la cong doan v2.28 thieu: navigate xong tin la "dang o chat dinh" — trang chu
+    // cung pass het gate (co #chat-input + hook). Lech 2 lan = chat dinh chet -> PIN-CHET
+    // nap chat khac + request nay render lai prompt DAY DU (xem [PIN-MOI] trong mutex).
+    if (S.chatUrl && depth < 2) {
+      const pv = await pinVerify(S);
+      if (pv === "DEAD") {
+        await repin(S, "web DAY KHOI chat dinh khi mo (URL ve trang chu / chat khac)", await ev("location.href").catch(() => ""));
+        return openChat(S, depth + 1);
+      }
+      // [v2.31] kiem lai SAU navigate — SPA vua fetch chat record, hook harvest xong
+      const btp = await isBadChat(S, S.chatUrl);
+      if (btp) {
+        log("[CHAT-AGENT] chat dinh " + S.chatUrl.slice(-14) + " (" + btp + ") — sandbox native se chay tren chat nay -> XOAY ngay (kiem sau navigate)");
+        await repin(S, "chat dinh " + btp + " (agent sandbox native)", await ev("location.href").catch(() => ""));
+        return openChat(S, depth + 1);
+      }
+      S.pinDead = "";   // chat dinh mo OK — xoa co chet cu (neu co)
+    }
   }
 
   await waitIdle();
@@ -719,7 +1257,7 @@ async function grabChatId(S, startIdx) {
   //     (context khong mat, chat khong doi) — cach hoi phu duy nhat dung luat.
   if (S.chatUrl) {
     const u = await ev("location.href").catch(() => "");
-    if (/\/c\/[0-9a-f-]{16,}/i.test(u) && u !== S.chatUrl) {
+    if (/\/c\/[0-9a-f-]{16,}/i.test(u) && idOf(u) !== idOf(S.chatUrl)) {
       log("[STICKY-GIU] web di sang chat khac (" + S.chatUrl.slice(-14) + " -> " + u.slice(-14) + ") — KHONG THEO (luat: 1 session DSH = 1 chat). Request sau quay lai chat dinh");
     }
     if (typeof startIdx === "number") {
@@ -733,9 +1271,32 @@ async function grabChatId(S, startIdx) {
         }
         return null;
       })()`).catch(() => null);
-      if (fromApi && fromApi !== S.chatUrl && S.lastStray !== fromApi) {
+      if (fromApi && idOf(fromApi) !== idOf(S.chatUrl) && S.lastStray !== fromApi) {
+        const oldPin = S.chatUrl;
+        const tachLan = (S.strayRun || 0) + 1;
+        const viPinChet = !!(S.pinDead && idOf(S.pinDead) === idOf(oldPin));
         S.lastStray = fromApi;
-        log("[STICKY-GIU] (API chats/new) web tao chat moi khi gui (" + S.chatUrl.slice(-14) + " -> " + fromApi.slice(-14) + ") — KHONG THEO. Boot lai context vao chat dinh o request sau");
+        S.lastStrayUrl = fromApi; S.lastStrayOwn = true; S.lastStrayAt = Date.now();   // [v2.29] ung vien nap thay the khi chat dinh chet
+        // [v2.29] chats/new khi gui = composer KHONG gan vao chat dinh (chat dinh mo that bai
+        // hoac race hydrate). v2.24 chi "KHONG THEO" — neu chat dinh CHET that su thi request
+        // sau van bi day ve trang chu -> SMO CHAT MOI mai mai (loi 03:48 29/10). Gio:
+        // - lan 1 (chua co dau hong): giu chat dinh + boot lai — co the chi la race hydrate;
+        // - lan 2 LIEN TIEP, hoac chat dinh da chet (pinDead): NAP chat vua tao lam chat dinh.
+        if (viPinChet || tachLan >= 2) {
+          const btf = await isBadChat(S, fromApi);   // [v2.31] stray la chat agent — khong nap, de request sau tao chat moi sach
+          if (btf) {
+            markBadChat(S, fromApi, "stray " + btf);
+            log("[PIN-CHET] (chats/new) chat vua tao " + fromApi.slice(-14) + " la " + btf + " — KHONG nap lam chat dinh (sandbox native); request sau tao chat MOI sach");
+            return S.chatUrl;
+          }
+          S.chatUrl = fromApi; S.pinDead = oldPin; S.repinAt = Date.now();
+          S.sent = 0; S.booted = false; S.chatUrlSentMark = true; S.replayCut = false; S.strayRun = 0;
+          try { saveSessions(); } catch (e) {}
+          log("[PIN-CHET] (chats/new) " + (viPinChet ? "chat dinh da chet tu truoc" : "web TACH CHAT lan " + tachLan + " LIEN TIEP") + " khi gui (" + oldPin.slice(-14) + " -> " + fromApi.slice(-14) + ") -> NAP chat vua tao lam chat dinh, BOOT DAY DU request sau");
+          return S.chatUrl;
+        }
+        S.strayRun = 1;
+        log("[STICKY-GIU] (API chats/new) web tao chat moi khi gui (" + oldPin.slice(-14) + " -> " + fromApi.slice(-14) + ") — KHONG THEO (lan 1, co the la race hydrate). Boot lai context vao chat dinh o request sau; neu LAN 2 LIEN TIEP se NAP chat moi lam chat dinh");
         if (S.sent > 0) { S.sent = 0; S.booted = false; S.chatUrlSentMark = true; try { saveSessions(); } catch (e) {} }
         return S.chatUrl;
       }
@@ -861,21 +1422,21 @@ async function sendPrompt(text, S) {
     await send("Page.navigate", { url: S.chatUrl || "https://chat.z.ai/" });
     if (await waitSel(SEL_INPUT, 30_000)) { await sleep(2500); await waitIdle(); }
   }
-  if (!(await ev("!!(window.__zaiLog && window.__zaiHookV10)").catch(() => false))) {
+  if (!(await ev("!!(window.__zaiLog && window.__zaiHookV12)").catch(() => false))) {
     // [v2.24] KHONG reload lay trang sach — inject lai V10 NGAY TAI CHO (connect() da lam nay
     // luc attach: addScriptToEvaluateOnNewDocument + Runtime.evaluate). Reload = co hoi roi chat.
     // [v2.26] V9 cu (v2.18-v2.25) con song -> V10 OVERLAY wrap on top (strip 2 tang idempotent,
     // __zaiLog giu rec cu) — fix ap dung NGAY, khong phai doi F5 dau tien.
-    log("HOOK cu (V9/V7/V8) hoac mat -> inject lai V10 tai cho (KHONG reload trang)");
+    log("HOOK cu (V9/V7/V8/V10 thieu strip extra) hoac mat -> inject lai V11 tai cho (KHONG reload trang)");
     try { await send("Runtime.evaluate", { expression: HOOK }); } catch (e) {}
-    if (!(await ev("!!(window.__zaiLog && window.__zaiHookV10)").catch(() => false))) {
+    if (!(await ev("!!(window.__zaiLog && window.__zaiHookV12)").catch(() => false))) {
       log("HOOK van khong chay -> di VE chat dinh (navigate) roi inject tiep");
       await send("Page.navigate", { url: S.chatUrl || "https://chat.z.ai/" });
       if (!(await waitSel(SEL_INPUT, 30_000))) throw new Error("khong thay o nhap sau navigate hook");
       await sleep(2500);
       await waitIdle();
       try { await send("Runtime.evaluate", { expression: HOOK }); } catch (e) {}
-      if (!(await ev("!!(window.__zaiLog && window.__zaiHookV10)").catch(() => false))) throw new Error("hook V10 khong inject duoc — kiem Chrome");
+      if (!(await ev("!!(window.__zaiLog && window.__zaiHookV12)").catch(() => false))) throw new Error("hook V12 khong inject duoc — kiem Chrome");
     }
   }
   // [FIX] siteErr bi bo — loi cu trong lich su khong duoc phep lam navigate/reload.
@@ -1154,6 +1715,11 @@ const stripSiteTools = t => String(t || "")
   // [PATCH WEB MOI] site-tool moi danh dau bang <glm_block ...> (thay <divinjeff>)
   .replace(/<glm_block[^>]*>[\s\S]*?<\/glm_block>/gi, "")
   .replace(/<\/?glm_block[^>]*>/gi, "")
+  // [v2.30] bundle 1.1.122: site-tool con render bang <details type="..."> — web tu dong
+  // xoa ["reasoning","code_interpreter","tool_calls"] khi hien thi/copy; xoa luon cac type
+  // do (+ search) de answer ve DSH sach; <details> type KHAC = noi dung hop le -> giu nguyen
+  .replace(/<details\s+type=["']?(reasoning|tool_calls|code_interpreter|search)["']?[^>]*>[\s\S]*?<\/details>/gi, "")
+  .replace(/<details\s+type=["']?(reasoning|tool_calls|code_interpreter|search)["']?[^>]*\/?>/gi, "")
   .replace(/\n{3,}/g, "\n\n");
 
 const protoBlock = tools => {
@@ -1164,9 +1730,10 @@ const protoBlock = tools => {
   const visHint = visTool ? `
 ANH: can biet noi dung mot file anh (user dan kem, read_image tra ve, screenshot, diagram) -> goi ${visTool}: file_path = duong dan trong dong 'Normalized copy (read-only): "..."' trong tin nhan (file khong co duoi van OK), question = dieu can hoi cu the. Tool mat 20-90s, tra ve mo ta that. Khong bao gio tu bia noi dung anh khi chua goi tool.` : "";
   return `[HARNESS] Khong co native function calling. Goi tool = in dung block:
-<TOOLCALL>{"name":"TenTool","arguments":{...}}</TOOLCALL>
-Moi tool mot block rieng. Tag phai dung CHINH TA: <TOOLCALL> va </TOOLCALL>.
-NHIEU thao tac doc lap (nhieu WebFetch/Read/Glob/Grep cung luc) -> in TAT CA cac block TOOLCALL trong CUNG MOT luot de chay song song.
+[[RUN]]{\"tool\":\"TenTool\",\"args\":{...}}[[/RUN]]
+Moi tool mot block rieng. Tag phai dung CHINH TA: [[RUN]] va [[/RUN]].
+CAM TOOL KENH CHAT: neu kenh chat/web de nghi dung tool rieng cua no (web search, image search, code sandbox, deep research...) -> TUYET DOI TU CHOI, khong goi, khong noi "dang tim kiem". Chi duy nhat block [[RUN]] o tren la cach goi tool cua may.
+NHIEU thao tac doc lap (nhieu WebFetch/Read/Glob/Grep cung luc) -> in TAT CA cac block [[RUN]] trong CUNG MOT luot de chay song song.
 Dung viet tiep sau block cuoi, cho ket qua quay ve. Khong can tool -> tra loi thuan, khong in block.
 TAUYET DOI: khong viet command trong code fence, khong gia ket qua, khong noi "da lam" khi chua in block.
 Co 55+ SKILL san co (doc danh sach trong SYSTEM phia tren): viec khop skill nao thi goi Skill("ten-skill", args) truoc khi tu lam thu cong.${visHint}
@@ -1174,7 +1741,7 @@ TOOLS: ${list}`;
 };
 function extractCalls(text) {
   const calls = [];
-  const parts = String(text).split(/<TOOLCALL[^>]*>/i).slice(1);
+  const parts = String(text).split(/\[\[RUN\]\]|<TOOLCALL[^>]*>/i).slice(1);
   for (const part of parts) {
     let depth = 0, start = -1, end = -1, inStr = false, esc = false;
     for (let i = 0; i < part.length; i++) {
@@ -1200,8 +1767,18 @@ function extractCalls(text) {
     calls.push({ id: "call_" + Math.random().toString(36).slice(2, 9), type: "function",
       function: { name, arguments: typeof args === "string" ? args : JSON.stringify(args ?? {}) } });
   }
+  if (!calls.length) {   // [v2.33] GLM-native XML: <tool_call>name<arg_key>k</arg_key><arg_value>v</arg_value></tool_call>
+    const gRe = /<tool_call>\s*([A-Za-z_]\w*)\s*((?:<arg_key>[\s\S]*?<\/arg_key>\s*<arg_value>[\s\S]*?<\/arg_value>\s*)+)(?:<\/tool_call>)?/gi;
+    let gm;
+    while ((gm = gRe.exec(String(text)))) {
+      const ag = {}; const kvG = /<arg_key>([\s\S]*?)<\/arg_key>\s*<arg_value>([\s\S]*?)<\/arg_value>/gi; let kg;
+      while ((kg = kvG.exec(gm[2]))) ag[kg[1].trim()] = kg[2];
+      if (Object.keys(ag).length) calls.push({ id: "call_" + Math.random().toString(36).slice(2, 9), type: "function",
+        function: { name: gm[1], arguments: JSON.stringify(ag) } });
+    }
+  }
   if (!calls.length) {
-    const chunkRe = /\b(Read|Write|Edit|Bash|Glob|Grep|WebFetch|Skill|Agent|TodoWrite|TaskOutput)((?:\s*[A-Za-z_]+="(?:[^"\\]|\\.)*")+)/g;
+    const chunkRe = /\\b(Read|Write|Edit|Bash|Glob|Grep|WebFetch|Skill|Agent|TodoWrite|TaskOutput)((?:\s*[A-Za-z_]+="(?:[^"\\]|\\.)*")+)/g;
     let mm;
     while ((mm = chunkRe.exec(String(text)))) {
       const args = {};
@@ -1360,16 +1937,23 @@ function extractCalls(text) {
     }
   }
 
-  let clean = String(text).split(/<TOOLCALL[^>]*>/i)[0].trim();
+  let clean = String(text).split(/\[\[RUN\]\]|<TOOLCALL[^>]*>|<tool_call>|\bTOOLCALL>/i)[0].trim();
   clean = clean
     .replace(/\b(Read|Write|Edit|Bash|Glob|Grep|WebFetch|Skill|Agent|TaskOutput|TodoWrite)\s*file_path[^\n]*/gi, "")
     .replace(/<parameter[^>]*>[\s\S]*?(<\/parameter>|$)/gi, "")
     .replace(/<\/?(TOOLCALL|DoOLCALLTYPE)[^>]*>/gi, "")
     .replace(/[_A-Za-z]*OOLCALL>?/g, "")
+    .replace(/<\/?(tool_call|arg_key|arg_value|think)>/gi, "")
+    .replace(/\[\[\/?RUN\]\]/g, "")
     .replace(/\{\{?"name"\s*:[^}]*$/gim, "")
     .replace(/TOOLCALL>?\s*\{[\s\S]*?\}\s*(<\/?TOOLCALL>?|TOOLCALL>?)?/gi, "")
     .replace(/\n{3,}/g, "\n\n")
     .trim();
+  {   // [v2.33] dedupe — model lap cung 1 block N lan trong 1 luot = DSH chay N lan
+    const seenC = new Set(), uc = [];
+    for (const c of calls) { const k = c.function.name + "|" + c.function.arguments; if (seenC.has(k)) continue; seenC.add(k); uc.push(c); }
+    calls.length = 0; calls.push(...uc);
+  }
   return { calls, clean };
 }
 
@@ -1391,7 +1975,7 @@ function ieSanitize(s) {
 function renderNew(messages, tools, S) {
   let fresh = messages.slice(S.sent).filter(m => m.role === "user" || m.role === "tool");
   if (S.replayCut) {   // chi active request dau sau restart — roi tu tay
-    const lastReal = [...messages].reverse().find(m => m.role === "user" && !NOISE_START.test(normTask(txt(m.content))) && txt(m.content).trim());
+    const lastReal = [...messages].reverse().find(m => m.role === "user" && !NOISE_START.test(normTask(stripImCtx(txt(m.content)))) && stripImCtx(txt(m.content)).trim());
     if (lastReal) fresh = [lastReal];
     S.replayCut = false;
   }
@@ -1399,8 +1983,8 @@ function renderNew(messages, tools, S) {
 
 
   if (!fresh.length) {
-    const lastU = [...messages].reverse().find(m => m.role === "user");
-    if (!lastU || !txt(lastU.content)) return null;
+    const lastU = [...messages].reverse().find(m => m.role === "user" && stripImCtx(txt(m.content)));
+    if (!lastU) return null;
     fresh = [lastU];
   }
   if (fresh.length > 50) {
@@ -1417,11 +2001,14 @@ function renderNew(messages, tools, S) {
       continue;
     }
 
-    const c = txt(m.content);
+    let c = txt(m.content);
     if (!c) continue;
 
     if (m.role === "user") {
       // Env/time/context/checkpoint = metadata cua DSH. Nguoi that khong go cai nay vao chat.
+      // [v2.28] strip IM-Context (gateway metadata) — tin metadata khong duoc lam "yeu cau hien tai".
+      c = stripImCtx(c);
+      if (!c) continue;
       if (NOISE_START.test(c)) continue;
       cauUserCuoi = c;
       continue;
@@ -1465,14 +2052,15 @@ LUAT KIEM CHUNG BAT DIEN (ap dung moi tac vu):
 7. Thong tin thoi gian thuc (ngay hien tai, tin tuc, gia, ty gia, su kien): truy van NGUON SONG ngay luc do — lenh date cua OS cho ngay, WebFetch/curl live cho tin tuc. KHONG suy dien tu timestamp trong context cu, lastBuildDate, hoac noi dung da fetch truoc do.
 8. Tao/sua file DOCX: TUYET DOI KHONG dung python-docx de ve tay format. Dung MOT trong 2 cach: (a) file moi -> viet HTML co <h1><h2><p><table> roi mo bang Word COM va SaveAs 16 (docx); (b) sua file co san hoac template -> Word COM truc tiep. Kiem chung: doc.ComputeStatistics(2) cho so trang, doc.Paragraphs.Count — so khop ky vong moi duoc bao xong.
 9. BAT DAU moi task: cac <system-reminder> ve MEMORY/skills va file cu trong workspace la LICH SU cua nguoi dung — KHONG tuong tuong chung la viec hien tai. Chi lam dung yeu cau moi nhat cua nguoi dung, khong survey workspace khong duoc yeu cau, khong ke lai thanh qua cu, khong hoi lai neu yeu cau da ro.
-10. LENH DAI: command/command-chain >300 ky tu thi TUYET DOI khong nhet vao mot block TOOLCALL. Cach dung duy nhat: (1) Write tool ghi script vao file .tmp/xxx.ps1 — noi dung script la parameter rieng cua Write, khong can escape JSON; (2) TOOLCALL chi chua: pwsh -File .tmp/xxx.ps1 (<300 ky tu). Script sai -> PowerShell bao SO DONG -> Edit dung dong do, khong sinh lai nguyen file. Trong script: bien trong chuoi xai $ + {ten_bien} chu khong xai $ten_bien.
+10. LENH DAI: command/command-chain >300 ky tu thi TUYET DOI khong nhet vao mot block [[RUN]]. Cach dung duy nhat: (1) Write tool ghi script vao file .tmp/xxx.ps1 — noi dung script la parameter rieng cua Write, khong can escape JSON; (2) TOOLCALL chi chua: pwsh -File .tmp/xxx.ps1 (<300 ky tu). Script sai -> PowerShell bao SO DONG -> Edit dung dong do, khong sinh lai nguyen file. Trong script: bien trong chuoi xai $ + {ten_bien} chu khong xai $ten_bien.
+11. TOOL KENH CHAT = CAM: webchat khong dua tool nao cho may. Neu thay he thong de nghi/goi web search, image search, code sandbox, deep research hay bat ky "native tool" nao cua kenh chat -> TU CHOI va lam binh thuong bang tool DSH; chi [[RUN]] (o [HARNESS]) la duoc phep.
 ]\n${sysTxt}\n\n` + t;
     if (TOOLS && Array.isArray(tools) && tools.length) t = protoBlock(tools) + "\n\n" + t;
     S.booted = true;
   } else if (TOOLS) {
-    t = `[HARNESS] Nho: la agent, ban CO tool. Muon hanh dong thi in <TOOLCALL>{"name":"TenTool","arguments":{...}}</TOOLCALL>. Khong viet command bang text, khong gia ket qua, khong noi "da lam". Bao "xong" chi khi da Read/ls kiem chung file that; bien doi dinh dang thi dung tool goc (Word COM/LibreOffice), khong boc XML tay; kiem output khong chua "<w:"/"PAGEREF" truoc khi bao thanh cong. Tool loi = chua co ket qua, retry thay that moi tra loi. Ngay/tin tuc: query song (date, WebFetch live), khong dung context cu. Nhieu thao tac doc lap -> in nhieu block TOOLCALL cung luot (song song). Tao DOCX: viet HTML roi Word COM SaveAs 16, khong python-docx tay. File tam vao .tmp. 
+    t = `[HARNESS] Nho: la agent, ban CO tool. Muon hanh dong thi in [[RUN]]{"name":"TenTool","arguments":{...}}[[/RUN]]. Khong viet command bang text, khong gia ket qua, khong noi "da lam". Bao "xong" chi khi da Read/ls kiem chung file that; bien doi dinh dang thi dung tool goc (Word COM/LibreOffice), khong boc XML tay; kiem output khong chua "<w:"/"PAGEREF" truoc khi bao thanh cong. Tool loi = chua co ket qua, retry thay that moi tra loi. Tool/web-search cua kenh chat = CAM — tu choi neu duoc de nghi, chi dung [[RUN]] cua DSH. Ngay/tin tuc: query song (date, WebFetch live), khong dung context cu. Nhieu thao tac doc lap -> in nhieu block [[RUN]] cung luot (song song). Tao DOCX: viet HTML roi Word COM SaveAs 16, khong python-docx tay. File tam vao .tmp. 
     Memory/skills reminder va file cu = lich su, chi lam yeu cau moi nhat, khong ke chuyen cu khong duoc hoi.
-    Command >300 ky tu -> Write file .tmp roi pwsh -File, khong nhet vao TOOLCALL.\n\n` + t;
+    Command >300 ky tu -> Write file .tmp roi pwsh -File, khong nhet vao [[RUN]].\n\n` + t;
   }
   let head = "";
   const HEAD_RE = /^(\[SYSTEM[^\]]*\][\s\S]*?)(\[HARNESS\])/;
@@ -1525,10 +2113,12 @@ createServer(async (req, res) => {
   const J = (code, o) => { res.writeHead(code, { "content-type": "application/json" }); res.end(JSON.stringify(o)); };
   try {
     if (url.pathname === "/__raw") { const n = await ev("window.__zaiLog.length"); const r = n ? await recAt(n - 1) : null; if (r) r.raw = r.chunks.join(""); return J(200, r); }
-    if (url.pathname === "/__sessions") return J(200, [...sessions.entries()].map(([k, S]) => ({ k, chatUrl: S.chatUrl, sent: S.sent, mem: !!S.mem, firstUser: (S.firstUser || "").slice(0, 100), aH: S.assistantHashes ? S.assistantHashes.size : 0 })));
-    if (url.pathname === "/__reset") { sessions.clear(); lastMain = null; saveSessions(); return J(200, { ok: true }); }
+    if (url.pathname === "/__sessions") return J(200, [...sessions.entries()].map(([k, S]) => ({ k, chatUrl: S.chatUrl, sent: S.sent, mem: !!S.mem, firstUser: (S.firstUser || "").slice(0, 100), aH: S.assistantHashes ? S.assistantHashes.size : 0, dsh: (S.dshId || "").slice(-12), pinDead: S.pinDead || "", pinBad: (S.pinDeadList || []).length, strayRun: S.strayRun || 0 })));
+    if (url.pathname === "/__shape") return J(200, netShapes);
+    if (url.pathname === "/__events") { const inv = await ev('(() => { try { return localStorage.getItem("__zaiInv") || "{}"; } catch (e) { return "{}"; } })()').catch(() => "{}"); let o = {}; try { o = JSON.parse(inv); } catch (e) {} return J(200, o); }
+    if (url.pathname === "/__reset") { sessions.clear(); dshIndex.clear(); lastMain = null; saveSessions(); return J(200, { ok: true }); }
     if (url.pathname === "/__model") { const seen = await ev("(window.__zaiModels || []).slice(-8)").catch(() => []); return J(200, { force_hien_tai: FORCE_MODEL || "(khong ep)", da_bat: seen }); }
-    if (url.pathname === "/__body") { const b = await ev("(window.__zaiBodies || [])").catch(() => []); const p = await ev("(window.__zaiPosts || [])").catch(() => []); const ts = await ev("window.__zaiToolStrip || null").catch(() => null); return J(200, { toolStrip: ts, bodies: b, posts: p }); }
+    if (url.pathname === "/__body") { const b = await ev("(window.__zaiBodies || [])").catch(() => []); const p = await ev("(window.__zaiPosts || [])").catch(() => []); const ts = await ev("window.__zaiToolStrip || null").catch(() => null); const ty = await ev("window.__zaiTypeStrip || null").catch(() => null); const tf = await ev('(window.__zaiTypeForce === false ? "OFF(400=" + (window.__zaiTypeForce400 || 0) + ")" : "ON")').catch(() => "?"); const ct = await ev('(() => { const m = window.__zaiChatTypes || {}; const o = {}; const ks = Object.keys(m); for (let i2 = Math.max(0, ks.length - 40); i2 < ks.length; i2++) o[ks[i2].slice(0, 10)] = m[ks[i2]]; return o; })()').catch(() => ({})); const w13 = await ev("window.__zaiW13 || null").catch(() => null); return J(200, { watch: w13, toolStrip: ts, bodies: b, posts: p, typeStrip: ty, typeForce: tf, chatTypes: ct }); }
     if (url.pathname.endsWith("/models")) return J(200, { object: "list", data: [{ id: "glm-5.3", object: "model" }] });
     if (!url.pathname.endsWith("/chat/completions")) return J(404, { error: { message: "no route " + url.pathname } });
 
@@ -1572,8 +2162,8 @@ createServer(async (req, res) => {
       if (S.assistantHashes.size > 500) S.assistantHashes.clear();
       let aFirst = null;
       for (const m of msgs) {
-        const nt = normTask(txt(m.content));
-        if (m.role === "user" && nt.trim().length > 40) S.seenMsgs.add(hashTxt(nt));   // tin pure-reminder hash rong — bo, no la ngon ngu chung cua moi task
+        const nt = normTask(stripImCtx(txt(m.content)));
+        if (m.role === "user" && nt.trim().length > 40 && !NOISE_START.test(nt)) S.seenMsgs.add(hashTxt(nt));   // [v2.28] noise/metadata KHONG vao pool compact — no la ngon ngu chung cua moi task
         if (m.role === "assistant" && nt.trim()) {
           const h = hashTxt(nt);
           S.assistantHashes.add(h);
@@ -1588,8 +2178,11 @@ createServer(async (req, res) => {
         // REPLAY-SAUC-RESTART (loi m): DSH tu gui lai ca tram nghin dong khi bridge moi len.
     // Chi request DAU sau restart (S.sent===0 + >3 tin moi) — cat chi gui tin user cuoi.
     // Dat DAY (sau getSess) — hash/taskKey khong bi doi, sticky khong gay.
-    if (!S.mem && !S.chatUrlSentMark && S.sent === 0 && msgs.length > 3) {
-      const lastReal = [...msgs].reverse().find(m => m.role === "user" && !NOISE_START.test(normTask(txt(m.content))) && txt(m.content).trim());
+    // [v2.28] CHI cat khi S.chatUrl TON TAI (chat dinh da chua lich su). Log 02:38 29/10:
+    // session moi + REPLAY-CAT an summary 23k, chat MOI rong chi nhan IM-context metadata
+    // -> model "Chưa có yêu cầu cụ thể nào". Chat moi (khong chatUrl) phai BOOT DAY DU.
+    if (!S.mem && S.chatUrl && !S.chatUrlSentMark && S.sent === 0 && msgs.length > 3) {
+      const lastReal = [...msgs].reverse().find(m => m.role === "user" && !NOISE_START.test(normTask(stripImCtx(txt(m.content)))) && stripImCtx(txt(m.content)).trim());
       if (lastReal) {
         const pos = msgs.indexOf(lastReal);
         if (pos >= 0 && msgs.slice(0, pos + 1).filter(m => m.role === "user" || m.role === "tool").length > 3) {
@@ -1602,6 +2195,7 @@ createServer(async (req, res) => {
     const prompt = renderNew(msgs, body.tools, S);
     if (prompt === null) return J(400, { error: { message: "khong co tin moi" } });
     if (!prompt.trim()) return J(400, { error: { message: "empty prompt" } });
+    const pinAtRender = S.chatUrl || null;   // [v2.29] openChat co the PIN-CHET nap chat khac — luc do phai render lai prompt DAY DU
 
     lastReqAt = Date.now();   // [v2.2] ghi nhan request vua den (F5-don-trang se HUY neu chay dam vao luc nay)
     log("XEP HANG — cho request truoc xong");
@@ -1613,7 +2207,8 @@ createServer(async (req, res) => {
       // v2.9-v2.11 + v2.18). f5don di VE CHAT DINH: don DOM nhung khong the roi chat.
       if (wantClean && S.chatUrl) {
         wantClean = false;
-        await f5don("F5-ANS", S);
+        if (S.pinDead && idOf(S.pinDead) === idOf(S.chatUrl)) log("[F5-ANS] bo don trang ve chat dinh — chat da CHET, openChat se PIN-CHET nap chat khac");   // [v2.29] don ve chat chet = vo nghia
+        else await f5don("F5-ANS", S);
       }
       // [v2.19->v2.25] VUA CO F5 (F5-ANS / F5-KY / F5 SSE-CHET) -> CHO PAGE READY, 2 lop:
       // (1) cho het cua so unload 2.5s — doc CU chua chet kip, poll thay #chat-input cua doc
@@ -1621,7 +2216,7 @@ createServer(async (req, res) => {
       if (f5At && Date.now() - f5At < 15000) {
         while (Date.now() - f5At < 2500) await sleep(250);
         for (let i = 0; i < 24; i++) {
-          const ready = await ev('!!(document.readyState === "complete" && document.querySelector("#chat-input") && window.__zaiLog && window.__zaiHookV10)').catch(() => false);
+          const ready = await ev('!!(document.readyState === "complete" && document.querySelector("#chat-input") && window.__zaiLog && window.__zaiHookV12)').catch(() => false);
           if (ready) break;
           await sleep(500);
         }
@@ -1629,6 +2224,16 @@ createServer(async (req, res) => {
       }
       await openChat(S);
       let promptNow = prompt;   // [v2.24] "chat moi giua chung" DA XOA — khong con xoay chat
+      // [v2.29] openChat da PIN-CHET nap chat khac GIUA request? Prompt cu co the bi REPLAY-CAT
+      // cat chi con tin cuoi (v2.28 tuong chat dinh cu co lich su) — chat moi RONG, gui tin
+      // cuoi = MAT CONTEXT (log 03:48: model "Chao ban!"). Render lai DAY DU ngay tai day.
+      if ((S.chatUrl || null) !== pinAtRender) {
+        const p2 = renderNew(msgs, body.tools, S);
+        if (p2 && p2.trim()) {
+          promptNow = p2;
+          log("[PIN-MOI] chat dinh doi trong request (" + String(pinAtRender || "(none)").slice(-14) + " -> " + String(S.chatUrl || "(tao chat moi)").slice(-14) + ") -> render lai prompt DAY DU len=" + p2.length);
+        } else log("[PIN-MOI] chat dinh doi nhung render lai RONG — giu prompt cu");
+      }
       const before = S.sent;
       S.sent = msgs.length;
 
@@ -1655,11 +2260,16 @@ createServer(async (req, res) => {
       sseFail = null;   // [v2.21] moi lan gui bat dau sach — loi cua lan truoc khong keo sang
       if (attempt === 1 && /CONCURRENCY/i.test(prevFail || "")) {
         log("[CONC-HEAL] buoc 1 — slot model day: cho 25s, gui lai CUNG chat (khong xoay, khong tra EMPTY)");
-        await sleep(25000);
+        await 25000;
         await openChat(S);
       } else if (attempt >= 2 && /CONCURRENCY/i.test(prevFail || "")) {
         log("[CONC-HEAL] buoc 2 — van het slot: cho 60s, gui lai CUNG chat (luat: KHONG bao gio xoay chat)");
         await sleep(60000);
+        await openChat(S);
+      } else if (/NATIVE_TOOL/.test(prevFail || "")) {
+        log("[NATIVE-HEAL] gui lai cung chat sau 2s + nhac chi in [[RUN]] text");
+        await sleep(2000);
+        if (!promptNow.includes("[REMINDER-NATIVE]")) promptNow += "\n\n[REMINDER-NATIVE] Plain text only. To act, print ONLY the literal [[RUN]]{\"tool\":\"...\",\"args\":{...}}[[/RUN]] and stop.";
         await openChat(S);
       } else if (attempt >= 1) {
         log("[IE-HEAL] buoc " + attempt + " — INTERNAL_ERROR: gui lai sau " + (attempt === 1 ? 12 : 30) + "s, cung chat, sach hoa");
@@ -1668,6 +2278,15 @@ createServer(async (req, res) => {
         promptNow = ieSanitize(promptNow);
         if (promptNow !== dirty) log("[IE-HEAL] sach hoa " + dirty.length + " -> " + promptNow.length + " ky tu");
         await openChat(S);
+      }
+      // [v2.29] heal (IE/CONC) goi openChat lai — neu lan do PIN-CHET nap chat khac thi cung
+      // phai render lai prompt DAY DU (chat moi rong khong co lich su cua lan gui truoc)
+      if (pinAtRender && (S.chatUrl || null) !== pinAtRender) {
+        const p2 = renderNew(msgs, body.tools, S);
+        if (p2 && p2.trim()) {
+          promptNow = p2;
+          log("[PIN-MOI] (heal) chat dinh doi -> render lai prompt DAY DU len=" + p2.length);
+        }
       }
       idx = await sendPrompt(promptNow, S);
       // [v2.18->v2.26] bang chung chan-tool: web dinh kem tool kenh rieng trong request vua
@@ -1679,7 +2298,8 @@ createServer(async (req, res) => {
         if (ts && Date.now() - ts.at < 120000) {
           log("[TOOL-WEB2] completions: mcp_servers" + (ts.mcp ? " XOA" : " (khong co)") +
               ((ts.f && ts.f.length) ? " | ep OFF: " + ts.f.join(",") : "") +
-              ((ts.n) ? " | xoa " + ts.n + " truong OpenAI-style" : "") + " (body goc: /__body)");
+              ((ts.n) ? " | xoa " + ts.n + " truong OpenAI-style" : "") +
+              ((ts.ex) ? " | extra XOA " + ts.ex + " ten tool (advanced-search/image-search/MCP)" : "") + " (body goc: /__body)");
           await ev("window.__zaiToolStrip = null").catch(() => {});
         }
         const cn = await ev("window.__zaiChatNewStrip || null").catch(() => null);
@@ -1688,12 +2308,27 @@ createServer(async (req, res) => {
               ((cn.f && cn.f.length) ? " | ep OFF: " + cn.f.join(",") : "") + " — chat record sach tool");
           await ev("window.__zaiChatNewStrip = null").catch(() => {});
         }
+        const ty = await ev("window.__zaiTypeStrip || null").catch(() => null);
+        if (ty && Date.now() - ty.at < 120000) {
+          log("[CHAT-TYPE] chats/new: type " + (ty.from || "?") + " -> default" + (ty.fg ? " | loc " + ty.fg + " flag agent" : "") + " — chat record SACH agent pipeline: model khong duoc dua sandbox (chi con <TOOLCALL> cho DSH)");
+          await ev("window.__zaiTypeStrip = null").catch(() => {});
+        }
+        const t400 = await ev("(window.__zaiTypeForce400 || 0)").catch(() => 0);
+        if (t400) {
+          log("[CHAT-TYPE-400] chats/new tra HTTP " + t400 + " sau khi ep type — da TU TAT ep type (request sau giu body goc web). Gui /__body cho toi");
+          await ev("window.__zaiTypeForce400 = 0").catch(() => {});
+        }
       } catch (e) {}
       grabChatId(S, idx).catch(() => {});   // truyen idx de doc tu API response
         // F5 30s VO DIEU KIEN sau khi gui prompt (loi m) — nhu tay nguoi nhan F5.
         // Dung chi khi SERVER (messages/batch) tra duoc answer moi that — byte SSE khong tin vi webchat van nghen.
         const tLoop = Date.now();
-        const chatIdSrv0 = () => S.chatUrl ? (S.chatUrl.match(/\/c\/([0-9a-f-]{16,})/i) || [])[1] : null;
+        // [v2.29] stray trong request nay (web tach chat khi gui) -> answer nam trong CHAT
+        // STRAY, khong phai chat dinh — doc DUNG chat, chan tra answer CU tu chat dinh.
+        const chatIdSrv0 = () => {
+          if (S.lastStrayAt && S.lastStrayAt >= t0 && S.lastStrayUrl) return (S.lastStrayUrl.match(/\/c\/([0-9a-f-]{16,})/i) || [])[1] || null;
+          return S.chatUrl ? (S.chatUrl.match(/\/c\/([0-9a-f-]{16,})/i) || [])[1] : null;
+        };
         let f5Count = 0;
         let serverAns = "";
         const enterL = async () => {   // scope DAY — khong phai cua watch cu da xoa
@@ -1723,6 +2358,7 @@ createServer(async (req, res) => {
         // unwrap {type:"chat:completion",data:{...}}, chi lay phase==="answer".
         const sseAns = () => ev(`(() => {
           const L = window.__zaiLog || [];
+          let best = "";
           for (let j = ${idx}; j < L.length; j++) {
             const u = String(L[j].url || "");
             if (!/completion/i.test(u)) continue;
@@ -1740,10 +2376,79 @@ createServer(async (req, res) => {
                 if (d.phase === "answer" && typeof d.delta_content === "string") out += d.delta_content;
               } catch (e) {}
             }
-            if (out.trim()) return out;
+            if (!out.trim()) continue;
+            // [v2.30] TOOL-AWARE: record co "phase":"tool_call" = vong tool native — answer
+            // cua record nay la THIEU/sai (model noi "toi se tim" roi goi tool). KHONG return
+            // som: giu lam fallback, uu tien record SAU (answer that sau khi tool chay xong).
+            if (/"phase"\\s*:\\s*"tool_call"/i.test(raw)) { best = out; continue; }
+            return out;
           }
-          return null;
+          return best.trim() ? best : null;   // [v2.30] fallback: chi co record tool (answer 1 phan)
         })()`).catch(() => null);
+        // [v2.30] [TOOL-NAT] — phat hien tool native VAN chay (bang chung song cho carrier
+        // moi): (1) <glm_block trong stream = site-tool render; (2) "phase":"tool_call" =
+        // event tool native; (3) sandbox:status = AGENT PIPELINE (chat type general_agent —
+        // server tu chay tool rieng, request fields khong kiem soat duoc) -> danh dau
+        // pinDead de request sau PIN-CHET nap chat default. Chi log 1 lan/request.
+        let natChecked = false;
+        const natScan = async () => {
+          if (natChecked) return;
+          const r = await ev(`(() => {
+            const L = window.__zaiLog || [];
+            let raw = "";
+            let wu = false;
+            for (let j = ${idx}; j < L.length; j++) {
+              const u = String(L[j].url || "");
+              raw += (L[j].chunks || []).join("");
+              if (u.includes("web-dev/workspaces/up")) wu = true;   // [v2.31] client chuan bi workspace = chat type vx
+            }
+            const glm = /<glm_block/i.test(raw);
+            const tc = /"phase"\\s*:\\s*"tool_call"/i.test(raw);   // [v2.31] sua bug v2.30: \s don bi cook thanh "s*" — detection chet
+            const sb = /sandbox:status/.test(raw);
+            let tn = "";
+            if (glm || tc) { const m = raw.match(/tool_call_name[^a-z_]*([a-z_]{3,30})/i); if (m) tn = m[1]; }
+            return JSON.stringify({ glm: glm, tc: tc, sb: sb, wu: wu, tn: tn });
+          })()`).catch(() => null);
+          if (!r) return;
+          try {
+            const o = JSON.parse(r);
+            if (!(o.glm || o.tc || o.sb || o.wu)) return;
+            natChecked = true;
+            if (o.sb || o.wu) {
+              log("[TOOL-NAT] " + (o.wu ? "WORKSPACE-UP (/web-dev/workspaces/up" + (o.sb ? " + sandbox:status" : "") + ") — client chuan bi sandbox cho chat nay" : "AGENT-PIPELINE (sandbox:status)") + " — chat type agent: server chay sandbox RIENG, request fields khong thay duoc -> pinDead + cam vinh vien, request sau NAP chat default (V12 da ep type=default)");
+              if (S.chatUrl && idOf(S.pinDead || "") !== idOf(S.chatUrl)) { S.pinDead = S.chatUrl; saveSessions(); }
+              markBadChat(S, S.chatUrl, (o.wu ? "workspace-up" : "sandbox") + " native");
+            } else {
+              log("[TOOL-NAT] web VAN chay tool native" + (o.tn ? " (" + o.tn + ")" : "") + (o.glm ? " [glm_block]" : "") + (o.tc ? " [tool_call]" : "") + " — request da strip extra/mcp/features; neu lap lai lien tuc xem /__body tim carrier moi");
+            }
+          } catch (e) {}
+        };
+        // [v2.33] EARLY-STOP: web tu chay vong tool native trong 1 tin (spam <tool_call>, [DONE] khong bao gio toi)
+        // -> thay du 1 block TOOLCALL hop le + (lap lai HOAC im >=2.5s) -> Stop generation, lay answer luon.
+        const sseAnsPart = (all) => ev(`(() => {
+          const L = window.__zaiLog || [];
+          let out = "";
+          for (let j = ${idx}; j < L.length; j++) {
+            const u = String(L[j].url || "");
+            if (!/completion/i.test(u)) continue;
+            const raw = (L[j].chunks || []).join("");
+            let o2 = "";
+            for (const ln of raw.split("\\n")) {
+              const s = ln.trim();
+              if (!s.startsWith("data:")) continue;
+              const p = s.slice(5).trim();
+              if (!p || p === "[DONE]") continue;
+              try {
+                const j2 = JSON.parse(p);
+                const d = (j2.type === "chat:completion" && j2.data) ? j2.data : (j2.data ?? j2);
+                if ((${all ? 1 : 0} || d.phase === "answer") && typeof d.delta_content === "string") o2 += d.delta_content;
+              } catch (e) {}
+            }
+            if (o2.length > out.length) out = o2;
+          }
+          return out || null;
+        })()`).catch(() => null);
+        let earlyLen = -1, earlyAt = 0;
         let lastSrvAt = tLoop;
         // [v2.3] STALL-TRACK state — phat hien stream chet im (chunk khong tang)
         let lastChunks = -1, lastGrowAt = Date.now(), hbAt = 0, deadLogged = false, unstuck = false, sseF5 = false;
@@ -1765,9 +2470,39 @@ createServer(async (req, res) => {
             }
             break;
           }
+          await natScan();   // [v2.31] bang chung tool native (glm_block / tool_call / sandbox / workspace-up) — 1 lan/request
           // [v2.2] FAST-PATH: web sinh xong ([DONE] trong stream) -> lay answer NGAY TAI DAY
           const sse = await sseAns();
           if (sse) { serverAns = sse; log("[SSE] answer truc tiep — " + sse.length + " ky tu | " + ((Date.now() - tLoop) / 1000).toFixed(1) + "s sau prompt"); break; }
+          {   // [v2.34] NATIVE-ABORT: bat ky dau hieu GLM native tool (<tool_call>, <arg_key>, phase tool_call) -> Stop NGAY, khong de web chay vong tool
+            const nh = await ev(`(() => { const L = window.__zaiLog || []; for (let j = ${idx}; j < L.length; j++) { const u = String(L[j].url || ""); if (!/completion/i.test(u)) continue; const raw = (L[j].chunks || []).join(""); if (/<tool_call>|<arg_key>|<arg_value>|"phase"\\s*:\\s*"tool_call"/i.test(raw)) return true; } return false; })()`).catch(() => false);
+            if (nh) {
+              await ev(`(() => { const b = document.querySelector('[aria-label="Stop"] button') || document.querySelector('[aria-label="Stop"]'); if (b) b.click(); })()`).catch(() => {});
+              await sleep(400);
+              const allT = (await sseAnsPart(false)) || "";   // [v2.38] CHI answer — reasoning nhap lenh khong duoc chay
+              const nc = extractCalls(stripSiteTools(allT)).calls;
+              if (nc.length) { serverAns = allT; log("[NATIVE-ABORT] web dinh chay tool native -> da Stop, vot duoc " + nc.length + " call tu text -> tra DSH"); }
+              else { sseFail = "NATIVE_TOOL"; log("[NATIVE-ABORT] web dinh chay tool native, khong vot duoc call -> da Stop, gui lai cung chat"); }
+              break;
+            }
+          }
+          {   // [v2.33] EARLY-STOP
+            const part = await sseAnsPart();
+            if (part) {
+              const pCalls = extractCalls(stripSiteTools(part)).calls;
+              if (pCalls.length) {
+                const rawCnt = Math.max((part.match(/"name"\s*:\s*"[A-Za-z_]\w*"\s*,\s*"arguments"\s*:/g) || []).length, (part.match(/<tool_call>/gi) || []).length, (part.match(/\[\[RUN\]\]/g) || []).length);
+                const grew = part.length !== earlyLen;
+                if (grew) { earlyLen = part.length; earlyAt = Date.now(); }
+                const repeat = rawCnt > pCalls.length, stalled = !grew && Date.now() - earlyAt >= 2500;
+                if (repeat || stalled) {
+                  log("[EARLY-STOP] " + pCalls.length + " tool call hop le (" + (repeat ? "model LAP block x" + rawCnt : "stream im") + ") -> Stop generation, lay answer ngay (chan vong tool native cua web)");
+                  await ev(`(() => { const b = document.querySelector('[aria-label="Stop"] button') || document.querySelector('[aria-label="Stop"]'); if (b) b.click(); })()`).catch(() => {});
+                  serverAns = part; break;
+                }
+              }
+            }
+          }
           // [v2.25] STALL: dem chunk SSE. Im >=90s = stream chet -> F5 VE CHAT DINH (f5don —
           // don DOM nhung khong roi chat) + quet lai stream tu 0; chi 1 lan/request (sseF5 —
           // bai hoc v2.23 streamDead, khong F5 lap vong). Van im >=150s -> Stop + Escape de
@@ -1834,15 +2569,24 @@ createServer(async (req, res) => {
         }
         ans = serverAns;
         full = "";
+        try {
+          const w13 = await ev("window.__zaiW13 || null").catch(() => null);
+          if (w13 && w13.at >= t0) {
+            log("[NET-STOP] bam Stop ngay tu trang (" + w13.why + ") — web khong kip chay vong tool. sample: " + String(w13.sample || "").replace(/\s+/g, " ").slice(0, 160));
+            try { writeFileSync(join(process.cwd(), "zai-netstop.json"), JSON.stringify(w13, null, 1)); } catch (e) {}
+            await ev("window.__zaiW13 = null").catch(() => {});
+          }
+        } catch (e) {}
         // [v2.24] HEAL: INTERNAL_ERROR / CONCURRENCY -> tiep tuc vong for — 3 lan deu CUNG
         // CHAT (IE: 12s/30s + sach hoa; CONC: cho 25s/60s). Het 3 lan -> EMPTY that su.
-        if (sseFail && /INTERNAL_ERROR|CONCURRENCY/i.test(sseFail) && attempt < 2) continue;
+        if (sseFail && /INTERNAL_ERROR|CONCURRENCY|NATIVE_TOOL/i.test(sseFail) && attempt < 2) continue;
         break;
       }   // dong vong for (attempt) — v2.21: toi da 3 lan gui (IE-HEAL)
       if (!sseFail) await grabChatId(S, idx);   // [PATCH] fail-fast thi bo qua — chat da chet / da clear session
 
    let ansSrc = ans.trim() ? "SSE" : "";
-   const chatIdSrv = S.chatUrl ? (S.chatUrl.match(/\/c\/([0-9a-f-]{16,})/i)?.[1] || null) : null;
+   // [v2.29] uu tien chat stray (noi answer that su nam) neu web tach chat trong request nay
+   const chatIdSrv = (S.lastStrayAt && S.lastStrayAt >= t0 && S.lastStrayUrl) ? (S.lastStrayUrl.match(/\/c\/([0-9a-f-]{16,})/i)?.[1] || null) : (S.chatUrl ? (S.chatUrl.match(/\/c\/([0-9a-f-]{16,})/i)?.[1] || null) : null);
 
    // NEU SSE RONG -> DOC SERVER. KHONG BAO GIO DOC MAN HINH DE LAM ANSWER.
    // [v2.5] sseFail -> BO QUA doc server: stream da bao loi (server tu choi tin nhan) thi tren
@@ -1888,9 +2632,12 @@ createServer(async (req, res) => {
           : "khong co dong data: nao";
 
         sent(`[bridge] RONG. status=${st} ct="${ct}" | ${hint}\n--- cuoi ---\n${full.slice(-600) || "(empty)"}`);
-        S.sent = before;
+        // [v2.29] vua PIN-CHET giua request -> sent=0 da duoc dat de BOOT DAY DU request sau
+        // — khong phuc ve gia tri cu (chat moi rong, phuc ve = mat context)
+        if (!(S.repinAt && S.repinAt >= t0)) S.sent = before;
         log("EMPTY", "status=" + st, hint);
       } else {
+        S.ansEver = true;   // [v2.27] session da duoc tra loi that (text/tool) — rule 4 retry-gui dung cai nay phan biet voi session moi
         const { calls, clean } = TOOLS ? extractCalls(stripSiteTools(ans)) : { calls: [], clean: stripSiteTools(ans) };
 
         if (calls.length) {
@@ -1920,6 +2667,12 @@ createServer(async (req, res) => {
       }
       // DA CO NOI DUNG -> danh dau DON TRANG (v2.25: F5-ANS TRA LAI — don ve chat dinh)
       if (ans.trim()) {
+        // [v2.29] request nay SACH (web khong tach chat) -> huy bo dem stray + mo lai
+        // REPLAY-CAT (chat dinh da chung minh nhan duoc tin — restart sau do cat replay binh thuong)
+        if (!(S.lastStrayAt && S.lastStrayAt >= t0)) {
+          if (S.strayRun) S.strayRun = 0;
+          if (S.chatUrlSentMark) S.chatUrlSentMark = false;
+        }
         // [v2.25] F5-ANS: da gui noi dung ve DSH -> wantClean=true. Hai duong (v2.20):
         // (a) DSH nghi >=4s (tool cham: pwsh/adb/mitmdump...) -> don NGAY BAY GIO, trung
         //     thoi gian DSH chay tool — request ke tiep vao trang SACH + DUNG CHAT DINH;
@@ -1949,7 +2702,7 @@ createServer(async (req, res) => {
     log("ERR", e.message);
     if (!res.headersSent) J(502, { error: { message: String(e.message) } }); else res.end();
   }
-}).listen(PORT, "127.0.0.1", () => { log(`=== BRIDGE ${BUILD} ===`); log(`http://127.0.0.1:${PORT}/api/paas/v4/chat/completions  tools=${TOOLS}`); log(`CHAN-TOOL2 (hook V10): mcp_servers + web-search/vlm/image OFF ngay tu request DAU — model chi con <TOOLCALL> cho DSH | F5 TRA LAI: F5-ANS + F5-KY 100s + F5 SSE-CHET — MOI F5 DEU VE CHAT DINH | 1 session DSH = 1 chat — DOI CHAT CHI KHI DSH TAO SESSION MOI | sticky KHONG theo web | IE/CONC-HEAL 3 lan CUNG chat | ws-heal reattach | hydrate gate | sync DSH im khi chet`); });
+}).listen(PORT, "127.0.0.1", () => { log(`=== BRIDGE ${BUILD} ===`); log(`http://127.0.0.1:${PORT}/api/paas/v4/chat/completions  tools=${TOOLS}`); log(`CHANTOOL4 (hook V12) — HET SANDBOX NATIVE: /chats/new ep chat.type=default + loc flag agent + extra.long_term_task=false (VALUE-ONLY, kill-switch 400) | last_mode=default (het che do Agent) | harvest type chat -> [CHAT-AGENT]/[PIN-BAD] xoay + cam vinh vien chat general_agent | [TOOL-NAT] them workspace-up (/web-dev/workspaces/up) | strip V11 (extra/mcp/features/flags) + <details> giu nguyen | F5 TRA LAI: F5-ANS + F5-KY 100s + F5 SSE-CHET — MOI F5 DEU VE CHAT DINH | DSH-SESS: 1 session_id (IM-Context) = 1 chat — DOI CHAT CHI KHI DSH TAO SESSION MOI | PIN-CHET v2.29: web DAY VE TRANG CHU khi mo chat dinh = chat dinh CHET -> pinVerify URL + NAP chat khac (uu tien chat web vua tao) + BOOT DAY DU — HET \"moi prompt 1 chat moi\" | stray 2 lan lien tiep = nap chat moi | chatIdSrv uu tien chat stray | REPLAY-CAT chi cat khi chat da co lich su (chat moi = boot day du) | IM-Context khong bao gio lam yeu cau hien tai | sticky KHONG theo web | IE/CONC-HEAL 3 lan CUNG chat | ws-heal reattach | hydrate gate | sync DSH im khi chet`); });
 
 await launch();
 log("Chrome da mo. CHUA LOGIN -> login trong window DO.");
