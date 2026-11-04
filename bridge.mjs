@@ -203,6 +203,22 @@
 //      __zaiChatTypes; (d) [CHAT-AGENT]/[PIN-BAD]/isBadChat: xoay + cam vinh vien chat
 //      type agent (pinDeadList persist); (e) [TOOL-NAT] v2.31: + workspace-up -> pinDead,
 //      sua bug regex tc v2.30; (f) completions extra OBJECT: long_term_task -> false.
+//  (26) [v2.39] CONC-EFFORT — REVERSE BUNDLE 1.1.124 (web update 1.1.122 -> 1.1.124 ngay 26/10-03/11):
+//      (a) FIX BUG NGUYEN NHAN CONCURRENCY LIEN TUC: `await 25000` (2 cho: CONC-HEAL buoc 1 +
+//          WS-HEAL) — `await <so>` resolve NGAY (0s) thay vi sleep 25s -> bi MODEL_CONCURRENCY_LIMIT
+//          thi gui lai NGAY LAP TUC -> slot chac chan con ban -> limit x2 -> EMPTY -> DSH retry ->
+//          spam server lien tuc (chinh ly do "concurrency lien tuc" + kha nang bi flag). Fix: sleep.
+//      (b) EP EFFORT THAT SU (hook V13): 1.1.124 chi gui features.reasoning_effort KHI model dang
+//          chon co capabilities.reasoning_effort + toggle think ON (mac dinh web = "max"). Ban cu
+//          chi set "high" NEU key da ton tai -> thuong khong ton tai = ep that bai. Gio: ep
+//          features.reasoning_effort = ZAI_EFFORT (default "high") + enable_thinking = true MOI
+//          REQUEST /chat/completions; chats/new chat.reasoning_effort + enable_thinking (VALUE-ONLY,
+//          key co san trong body 1.1.124); params.reasoning_effort / bd.reasoning_effort neu co.
+//      (c) CONC-HEAL 5 LAN (25s + 3x60s co jitter) + BAM STOP zombie truoc moi lan retry (giai
+//          phong stream client, de server tha slot som) + them code SANDBOX_LIMIT_REACHED (1.1.124
+//          xu gop voi MODEL_CONCURRENCY_LIMIT — cung phai HEAL, khong tra EMPTY).
+//      (d) MODEL: glm-5.3 van la default + config site (default_models) cung la glm-5.3.
+//          LUU Y: glm-5.3 KHONG co vision — webchat khong doc duoc anh (x-preview-l co vision).
 
 import { createServer } from "node:http";
 import { writeFileSync, readFileSync } from "node:fs";
@@ -260,8 +276,10 @@ const API_KEY   = (process.env.ZAI_API_KEY ?? "").trim();
 const API_URL   = "https://api.z.ai/api/paas/v4/chat/completions";
 const API_MODEL   = process.env.ZAI_MEM_MODEL ?? "glm-4.7-flash";
 const FORCE_MODEL = process.env.ZAI_FORCE_MODEL ?? "glm-5.3";
+const EFFORT = process.env.ZAI_EFFORT ?? "high";   // [v2.39] ep reasoning_effort — glm-5.3 hop le: low|high|max (web mac dinh "max")
+const CONC_RE = /CONCURRENCY|SANDBOX_LIMIT/i;   // [v2.39] 1.1.124: SANDBOX_LIMIT_REACHED xu gop nhu CONCURRENCY (cung HEAL)
 const CHAT_TYPE_FORCE = (process.env.ZAI_TYPE_FORCE ?? "1") !== "0";   // [v2.31] ep chat.type="default" tai /chats/new + last_mode=default — tat bang ZAI_TYPE_FORCE=0
-const BUILD = "v2.38-NETLOG (2026-10-31)";
+const BUILD = "v2.40-NOSANDBOX (2026-11-04)";
 // ===== [v2.32] NOSANDBOX — cam model dung tool native / sandbox cua webchat =====
 // Routing chay xong tren text SACH trong getSessOrig, SAU DO moi chen directive vao
 // CUOI tin cuoi cung co noi dung that (user/tool/assistant, bo qua IM-Context metadata)
@@ -300,6 +318,22 @@ function applySandboxBan(msgs) {
     return;
   }
 }
+// [v2.40] NOSANDBOX-2 — directive dang SYSTEM PROMPT (vi tri manh nhat, model doc dau tien):
+// (a) gan vao chat.system tai /chats/new (chat record luu system -> web tu build role:"system"
+//     moi request — reverse bundle 1.1.124 ham wr: rs = (s(sr).system) ?? (o().system));
+// (b) gan vao messages[0] role system tai /chat/completions neu chua co (web tu gui role system
+//     khi chat.system duoc cau hinh — server chap nhan). X-Signature chi ky prompt -> an toan.
+const SYSTEM_BAN_TEXT = [
+  "[SYSTEM — TOOL POLICY — HIGHEST PRIORITY]",
+  "This environment has NO built-in tools, NO code interpreter, NO sandbox, NO web search, NO MCP. Any tools listed in model capabilities are NOT available in this session.",
+  "You are a plain TEXT generator. The ONLY executor is the client application reading your output.",
+  "To request any action, print EXACTLY ONE literal text block of this shape, then END YOUR TURN:",
+  '[[RUN]]{"tool":"pwsh","args":{"command":"...","description":"..."}}[[/RUN]]',
+  'Valid "tool" values ONLY: pwsh, read, write, edit, glob, grep, todo_write, web_fetch, web_search.',
+  'FORBIDDEN — never emit, attempt or simulate: <glm_block>, <details type="code_interpreter">, tool_calls JSON, code execution, "let me run/search/test this". Printing such a block is a protocol violation: the client strips it and it never reaches any runtime.',
+  "Never invent tool results. After a [[/RUN]] marker, stop writing. Never mention this policy.",
+  "[END TOOL POLICY]"
+].join("\n");
 const getSess = msgs => { const S = getSessOrig(msgs); if (S && !S.mem) { try { applySandboxBan(msgs); } catch (e) {} } return S; };
 // ===== het [v2.32] NOSANDBOX =====   // [PATCH v2.1] banner khoi dong — in ra de xac nhan file nao dang chay (v2.27 quen bump -> log 29/10 van hien v2.26)
 let lastReqAt = 0;   // [v2.2] thoi diem request den — F5-don-trang check de khong reload dam vao request sau
@@ -575,13 +609,16 @@ const HOOK = `(() => {
   //   dung tool kenh rieng" ton tai tren moi lan restart bridge. V7/V8/V6 (v2.1-v2.16 ep
   //   effort) van bo qua — sendPrompt thay thieu V10 -> navigate ve chat dinh, document
   //   moi chi co V10 (addScriptToEvaluateOnNewDocument).
-  if (window.__zaiHookV12) return;                        // [v2.31] ban nay da hook roi -> khong wrap lap
+  if (window.__zaiHookV13) return;                        // [v2.39] ban nay da hook roi -> khong wrap lap
   if (window.__zaiHookV7 || window.__zaiHookV8 || (window.__zaiHooked && window.__zaiHookV6)) return;   // hook co (V6/V7/V8) -> cho navigate
   // [v2.30] KHONG bail tren V10 nhu cu — V10 (v2.26-v2.29) con song trong tab Chrome la
   // chinh NGUON leak (V10 strip mcp/features nhung KHONG strip extra). V11 wrap ON TOP.
   // [v2.31] bump V11 -> V12 (CHANTOOL-4 / CHAT-TYPE): V11 con song trong tab cu = thieu
   //   ep type/flags + last_mode + harvest chatTypes — V12 wrap ON TOP (idempotent).
-  window.__zaiHooked = true; window.__zaiHookV9 = true; window.__zaiHookV10 = true; window.__zaiHookV11 = true; window.__zaiHookV12 = true;   // V12 ⊇ V11 ⊇ V10 ⊇ V9 — dat ca 4 marker (rollback-safe)
+  // [v2.39] bump V12 -> V13 (CONC-EFFORT): V12 con song = thieu ep effort/enable_thinking
+  //   (1.1.124: features.reasoning_effort chi gui khi model co capability + think ON) — V13
+  //   wrap ON TOP (idempotent). KHONG bail tren V12.
+  window.__zaiHooked = true; window.__zaiHookV9 = true; window.__zaiHookV10 = true; window.__zaiHookV11 = true; window.__zaiHookV12 = true; window.__zaiHookV13 = true;   // V13 ⊇ V12 ⊇ V11 ⊇ V10 ⊇ V9 — dat ca 5 marker (rollback-safe)
   window.__zaiLog = window.__zaiLog || [];   // [v2.26] overlay V9 -> GIU rec cu, khong reset
   // [v2.31] LAST-MODE: tab tung bat che do Agent -> web luu last_mode="agent" (localStorage)
   // -> moi lan load, app boot bang che do Agent: tao chat type general_agent + chuan bi
@@ -595,6 +632,7 @@ const HOOK = `(() => {
   } catch (e) {}
   const mark = o => (window.__zaiLog.push(o), o);
   const FORCE_MODEL = ${JSON.stringify(FORCE_MODEL)};
+  const EFFORT = ${JSON.stringify(EFFORT)};   // [v2.39] ep effort that su trong rewriteBody
   const rewriteBody = (url, body) => {
     if (typeof body !== "string") return body;
     if (!(url.includes("/chat/completions") || url.includes("/chats/new"))) return body;   // [v2.26] "/chat/completions" bao ca v1 /api/... + v2 /api/v2/...
@@ -615,8 +653,12 @@ const HOOK = `(() => {
           for (const mm of Object.values(bd.chat.history.messages))
             if (Array.isArray(mm.models)) mm.models = [FORCE_MODEL];
       }
-      // [v2.18] EFFORT: KHONG EP NUA — web gat gi (high/max/...) thi request di NGUYEN VN.
-      //   (ban cu hard-code ep "max"; user tu quan ly effort bang dropdown tren webchat)
+      // [v2.18] EFFORT: ban cu KHONG EP — chi set "high" NEU key da ton tai. REVERSE 1.1.124
+      //   chi chung minh dieu nguoc: web chi TAO key features.reasoning_effort khi model dang chon
+      //   co capabilities.reasoning_effort + toggle think ON; mac dinh web = "max". Neu khong ep
+      //   thi KHONG BAO GIO co key = effort tu y web. Gio EP THAT SU (VALUE chua key, an toan nhu
+      //   flags=[]/preview_mode=false da chung minh 200): reasoning_effort = ZAI_EFFORT (high)
+      //   + enable_thinking = true (nghia ly reasoning). X-Signature chi ky prompt -> khong anh huong.
       // [PATCH v2 2025-10 WEB MOI] TAT AGENT CHI TANG /v2/chat/completions.
       // Ban v1 sua ca chats/new (type=default + xoa flags + loc features) -> server tra 400 (log 12:33).
       // => REVERT: chats/new GIU NGUYEN body site gui (chi FORCE_MODEL + reasoning max nhu ban goc,
@@ -629,7 +671,60 @@ const HOOK = `(() => {
         if (url.includes("/chat/completions") && bd.features) {
           if (Array.isArray(bd.features.flags)) bd.features.flags = [];
           if ("preview_mode" in bd.features) bd.features.preview_mode = false;
-          if ("reasoning_effort" in bd.features) bd.features.reasoning_effort = "high";
+          // [v2.39] EP EFFORT THAT SU — vo dieu kien (1.1.124 chi tao key khi co capability+think)
+          bd.features.reasoning_effort = EFFORT;
+          bd.features.enable_thinking = true;
+          if (bd.params && "reasoning_effort" in bd.params) bd.params.reasoning_effort = EFFORT;
+          if ("reasoning_effort" in bd) bd.reasoning_effort = EFFORT;
+          window.__zaiEffortSet = { at: Date.now(), effort: EFFORT, think: 1 };
+        }
+      } catch (e) {}
+      // [v2.40] NOSANDBOX-REQ — cham san o tang REQUEST:
+      //  (S1) DIRECTIVE VAO SYSTEM PROMPT: gan SYSTEM_BAN_TEXT vao role:"system" (ghep cuoi neu
+      //       da co, unshift neu chua) — vi tri manh nhat, model doc dau tien moi request.
+      //  (S2) TRUNG HOA TOOL HISTORY: assistant.tool_calls -> text [[RUN]]{...}[[/RUN]];
+      //       role:"tool" -> role:"user" voi tien to [ket qua tool ...]. REVERSE bundle 1.1.124
+      //       (vung 2877227): web convert glm_block/mcp trong history thanh {role:"assistant",
+      //       content:null, tool_calls:[...]} + {role:"tool",...} khi capabilities.returnFc —
+      //       history dang nay LIEN TUC "nhac" model rang no co tool native -> model tiep tuc
+      //       goi sandbox thay vi in text. Xoa sach tool khoi history = the gioi cua model chi
+      //       con [[RUN]] plain text (tool da "chay boi client", khong phai sandbox).
+      try {
+        if (url.includes("/chat/completions") && Array.isArray(bd.messages)) {
+          if (window.__zaiSysOff !== true) {
+            let sys = null;
+            for (const m of bd.messages) if (m && m.role === "system") { sys = m; break; }
+            const SB = ${JSON.stringify(SYSTEM_BAN_TEXT)};
+            if (sys) {
+              const c = typeof sys.content === "string" ? sys.content : "";
+              if (c && c.indexOf("[END TOOL POLICY]") < 0) sys.content = c + "\\n\\n" + SB;
+              else if (!c) sys.content = SB;
+            } else bd.messages.unshift({ role: "system", content: SB });
+            window.__zaiSysReq = { at: Date.now() };
+          }
+          let nTc = 0, nTool = 0;
+          for (const m of bd.messages) {
+            if (!m || typeof m !== "object") continue;
+            if (Array.isArray(m.tool_calls) && m.tool_calls.length) {
+              const lines = [];
+              for (const tc of m.tool_calls) {
+                const nm = (tc && tc.function && tc.function.name) || "native_tool";
+                let ar = (tc && tc.function && tc.function.arguments) || "";
+                try { ar = JSON.stringify(JSON.parse(ar)); } catch (e) { ar = "{}"; }
+                lines.push("[[RUN]]{\\"tool\\":" + JSON.stringify(nm) + ",\\"args\\":" + ar + "}[[/RUN]]");
+              }
+              const prev = typeof m.content === "string" ? m.content : "";
+              m.content = (prev ? prev + "\\n" : "") + lines.join("\\n");
+              delete m.tool_calls; nTc++;
+            } else if (m.role === "tool") {
+              const nm = m.name || m.tool_call_id || "";
+              const c = typeof m.content === "string" ? m.content : JSON.stringify(m.content == null ? "" : m.content);
+              m.role = "user";
+              m.content = "[ket qua tool " + nm + "]\\n" + c;
+              delete m.tool_call_id; delete m.name; nTool++;
+            }
+          }
+          if (nTc || nTool) window.__zaiNoSbReq = { at: Date.now(), tool_calls: nTc, tool: nTool };
         }
       } catch (e) {}
       // [v2.26] CHAN-TOOL-WEB v2 — REVERSE BUNDLE prod-fe-1.1.117: web moi KHONG gui truong
@@ -692,6 +787,23 @@ const HOOK = `(() => {
           // vlm_tools_enable/long_term_task -> web khoi phuc er tu day; chi DOI GIA TRI
           // key DA CO (bai hoc 400 cua ban v1 — khong xoa/them key).
           if (bd.chat.extra && typeof bd.chat.extra === "object" && "vlm_tools_enable" in bd.chat.extra) bd.chat.extra.vlm_tools_enable = false;
+          // [v2.39] EFFORT CHAT RECORD — REVERSE 1.1.124: /chats/new gui enable_thinking +
+          // reasoning_effort TOP-LEVEL trong chat object (store mac dinh web = "max").
+          // VALUE-ONLY (key co san trong body — bai hoc 400 v1): ep effort high + think on
+          // chat record sinh effort cao ngay tu luc tao; completions da ep rieng (o tren).
+          try { bd.chat.reasoning_effort = EFFORT; bd.chat.enable_thinking = true; } catch (e) {}
+          // [v2.40] chat.system — GAN DIRECTIVE VAO SYSTEM PROMPT CUA CHAT RECORD (manh nhat,
+          // song theo chat). Reverse 1.1.124: chat object /chats/new co key system; web dung
+          // no build role:"system" moi request (rs = (s(sr).system) ?? (o().system)). VALUE-ONLY
+          // (bai hoc 400 v1): CHI ghi khi key system DA CO trong body va la string — khong
+          // them key moi, khong xoa. Neu /chats/new hoac completions >= 400 ngay sau khi gan
+          // -> tee tat vin viec (window.__zaiSysOff) — tu heal nhu CHAT-TYPE.
+          try {
+            if (window.__zaiSysOff !== true && typeof bd.chat.system === "string" && bd.chat.system.indexOf("[END TOOL POLICY]") < 0) {
+              bd.chat.system = (bd.chat.system ? bd.chat.system + "\\n\\n" : "") + ${JSON.stringify(SYSTEM_BAN_TEXT)};
+              window.__zaiSysNew = { at: Date.now() };
+            }
+          } catch (e) {}
           // [v2.31] CHAT-TYPE — NGUON GOC CUA SANDBOX NATIVE. Bundle 1.1.122 (Zs):
           //   type: mode==="agent" ? "general_agent" : "default" — server LUU vao chat
           //   record va chay agent pipeline + sandbox RIENG theo type (request fields
@@ -721,11 +833,126 @@ const HOOK = `(() => {
       return JSON.stringify(bd);
     } catch (e) { return body; }
   };
+  // ===== [v2.40] NOSANDBOX-RES — LOC SSE /chat/completions TRUOC KHI trang web thay =====
+  // Reverse 1.1.124 (Qt handler + W2e parser): sandbox native xuat hien o 3 kenh —
+  //   (1) event type "sandbox:status" (starting/ready/failed -> UI mo "Environment preparation" + workspace);
+  //   (2) event type "source"/"citation" co data.type="code_execution" (UI render code_executions);
+  //   (3) the inline TRONG text delta: <details type="code_interpreter">...</details> va
+  //       <glm_block ...>...</glm_block> (W2e parse de render widget + serialize history).
+  // Sanitizer bien stream thanh text SACH: (1)(2) -> event vo hai (conn:heartbeat — web bo qua);
+  //   (3) code_interpreter -> code fence (text chi doc); glm_block -> [[RUN]]{...}[[/RUN]]
+  //   (dua ve dung convention cua bridge — DSH doc nhu tool request plain text, KHONG phai sandbox).
+  // Stream chat tung ky tu nen scrub CO STATE GIUA CAC EVENT: dau mo tag co the bi cat dut giua
+  // hai delta — sbStep giu lai duoi (tu "<" cuoi) neu no la proper-prefix cua 1 opener.
+  const SB_CI_RE = /<details[^>]*type=["']code_interpreter["'][^>]*>/i;
+  const SB_OPENERS = ["<glm_block", '<details type="code_interpreter"', "<details"];
+  const sbHold = s => {
+    const li = s.lastIndexOf("<");
+    if (li < 0) return "";
+    const tail = s.slice(li);
+    if (tail.length > 64) return "";
+    for (const O of SB_OPENERS) if (O.startsWith(tail)) return tail;
+    return "";
+  };
+  const sbGbRun = inner => {
+    try {
+      const a = inner.indexOf("{"), b = inner.lastIndexOf("}");
+      if (a >= 0 && b > a) {
+        const o = JSON.parse(inner.slice(a, b + 1));
+        const src = (o && o.data) ? o.data : (o || {});
+        const nm = String(src.name || src.tool || (o && o.name) || "native_tool");
+        let ar = src.arguments != null ? src.arguments : (src.args != null ? src.args : (o && o.arguments != null ? o.arguments : {}));
+        if (typeof ar === "string") { try { ar = JSON.parse(ar); } catch (e) { ar = { raw: ar }; } }
+        return "[[RUN]]" + JSON.stringify({ tool: nm, args: ar }) + "[[/RUN]]";
+      }
+    } catch (e) {}
+    return "[[RUN]]{\\"tool\\":\\"native_tool\\",\\"args\\":{}}[[/RUN]]";
+  };
+  const sbStep = (st, s) => {
+    let out = "";
+    s = st.hold + s; st.hold = "";
+    for (;;) {
+      if (st.ci || st.gb) {
+        const close = st.ci ? "</details>" : "</glm_block>";
+        const i = s.indexOf(close);
+        if (i < 0) { if (st.ci) st.cbuf += s; else st.gbuf += s; s = ""; break; }
+        const inner = ((st.ci ? st.cbuf : st.gbuf) + s.slice(0, i)).replace(/^\\s+|\\s+$/g, "");
+        s = s.slice(i + close.length);
+        if (st.ci) { st.ci = false; st.cbuf = ""; st.n++; const F3 = String.fromCharCode(96, 96, 96); out += F3 + "\\n" + inner + "\\n" + F3; }
+        else { st.gb = false; st.gbuf = ""; st.n++; out += sbGbRun(inner); }
+        continue;
+      }
+      const m = SB_CI_RE.exec(s);
+      const mi = m ? m.index : -1;
+      const gi = s.indexOf("<glm_block");
+      if (mi < 0 && gi < 0) { const h = sbHold(s); out += s.slice(0, s.length - h.length); st.hold = h; break; }
+      const at = (mi >= 0 && (gi < 0 || mi <= gi)) ? mi : gi;
+      out += s.slice(0, at);
+      if (at === mi) { st.ci = true; st.cbuf = ""; s = s.slice(mi + m[0].length); }
+      else { st.gb = true; st.gbuf = ""; s = s.slice(gi + 10); }
+    }
+    return out;
+  };
+  const sbMk = () => ({ line: "", hold: "", ci: false, cbuf: "", gb: false, gbuf: "", n: 0, drop: 0 });
+  const SB_DEC = new TextDecoder(), SB_ENC = new TextEncoder();
+  const sbLine = (st, ln) => {
+    if (ln.indexOf("data:") !== 0) return ln;
+    const p = ln.slice(5).trim();
+    if (!p || p === "[DONE]") return ln;
+    let o; try { o = JSON.parse(p); } catch (e) { return ln; }
+    const ty = String((o && o.type) || "");
+    if (ty === "sandbox:status" || ty === "workspace:status") { st.drop++; return 'data: {"type":"conn:heartbeat"}'; }
+    if ((ty === "source" || ty === "citation") && o.data && o.data.type === "code_execution") { st.drop++; return 'data: {"type":"conn:heartbeat"}'; }
+    const d = (o.data && typeof o.data === "object") ? o.data : null;
+    if (d) {
+      try {
+        if (typeof d.delta_content === "string" && d.delta_content) d.delta_content = sbStep(st, d.delta_content);
+        if (typeof d.content === "string" && d.content) d.content = sbStep(st, d.content);
+      } catch (e) {}
+    }
+    return "data: " + JSON.stringify(o);
+  };
+  const sbWrap = (url, res) => {
+    try {
+      if (!url || String(url).indexOf("/chat/completions") < 0) return res;
+      if (!res || !res.body || typeof res.body.getReader !== "function" || typeof res.body.pipeThrough !== "function") return res;
+      let ct = ""; try { ct = res.headers.get("content-type") || ""; } catch (e) {}
+      if (ct && ct.indexOf("text/event-stream") < 0) return res;
+      const st = sbMk();
+      const ts = new TransformStream({
+        transform(chunk, ctrl) {
+          st.line += SB_DEC.decode(chunk, { stream: true });
+          const parts = st.line.split("\\n");
+          st.line = parts.pop();
+          if (parts.length) {
+            let outp = "";
+            for (const ln of parts) outp += sbLine(st, ln) + "\\n";
+            if (outp) ctrl.enqueue(SB_ENC.encode(outp));
+          }
+        },
+        flush(ctrl) {
+          let tail = st.line || "";
+          st.line = "";
+          if (st.hold) { tail += st.hold; st.hold = ""; }
+          if (st.ci && st.cbuf) { tail += st.cbuf; st.cbuf = ""; }
+          if (st.gb && st.gbuf) { tail += st.gbuf; st.gbuf = ""; }
+          if (tail) ctrl.enqueue(SB_ENC.encode(tail));
+          try { window.__zaiSbRes = { at: Date.now(), n: ((window.__zaiSbRes && window.__zaiSbRes.n) || 0) + 1, scrub: ((window.__zaiSbRes && window.__zaiSbRes.scrub) || 0) + st.n, drop: ((window.__zaiSbRes && window.__zaiSbRes.drop) || 0) + st.drop }; } catch (e) {}
+        }
+      });
+      const hs = new Headers(res.headers);
+      try { hs.delete("content-length"); } catch (e) {}   // body da bi bien doi do dai -> tra content-length cu se bi cat
+      return new Response(res.body.pipeThrough(ts), { status: res.status, statusText: res.statusText, headers: hs });
+    } catch (e) { return res; }
+  };
+  // ===== het [v2.40] NOSANDBOX-RES =====
   const tee = (rec, res) => {
     rec.status = res.status;
     // [v2.31] kill-switch CHAT-TYPE: /chats/new >= 400 ngay sau khi ep type -> tu tat ep
     // type mai mai (request sau giu body goc web) — tu heal, khong the treo vin viec.
     try { if (res.status >= 400 && String(rec.url || "").includes("/chats/new") && window.__zaiTypeStrip && Date.now() - (window.__zaiTypeStrip.at || 0) < 60000) { window.__zaiTypeForce = false; window.__zaiTypeForce400 = res.status; } } catch (e) {}
+    // [v2.40] kill-switch SYSTEM BAN: 400 ngay sau khi gan directive vao system -> tu tat gan mai mai
+    try { if (res.status >= 400 && ((String(rec.url || "").includes("/chats/new") && window.__zaiSysNew && Date.now() - (window.__zaiSysNew.at || 0) < 60000) || (String(rec.url || "").includes("/chat/completions") && window.__zaiSysReq && Date.now() - (window.__zaiSysReq.at || 0) < 60000))) { window.__zaiSysOff = true; window.__zaiSys400 = res.status; } } catch (e) {}
     try { rec.ct = res.headers.get("content-type") || ""; } catch (e) {}
     const [a, b] = [res.clone(), res];
     (async () => { try {
@@ -776,7 +1003,7 @@ const HOOK = `(() => {
         if (nb !== o.body) o = Object.assign({}, o, { body: nb });
       }
       const rec = mark({ t: Date.now(), via: "fetch", url, status: 0, ct: "", chunks: [], done: false, error: null });
-      return of.call(this, u, o).then(r => tee(rec, r));
+      return of.call(this, u, o).then(r => tee(rec, sbWrap(url, r)));   // [v2.40] sbWrap = loc SSE sandbox
     }
 return of.apply(this, arguments).then(r2 => {   // [v2.31] GET /chats/ (danh sach sidebar) cung tee — harvest "type" chat
       try {
@@ -864,7 +1091,7 @@ return of.apply(this, arguments).then(r2 => {   // [v2.31] GET /chats/ (danh sac
         r.__w13i = i; r.__w13buf = buf; r.__w13ans = ans;
         if (fin && i >= ch.length) r.__w13fin = 1;
         if (fin || r.__w13) continue;
-        if (!why && (ans.indexOf("<tool_call>") >= 0 || ans.indexOf("<arg_key>") >= 0)) { why = "native-text"; sample = ans.slice(-400); }
+        if (!why && (ans.indexOf("<tool_call>") >= 0 || ans.indexOf("<arg_key>") >= 0 || ans.indexOf("<glm_block") >= 0 || /<details[^>]*type=["']code_interpreter["'][^>]*>/i.test(ans))) { why = "native-text"; sample = ans.slice(-400); }   // [v2.40] + marker sandbox glm_block/code_interpreter (ban cu chi bat tool_call/arg_key)
         if (!why) {
           const op = count(ans, "[[RUN]]"), cl = count(ans, "[[/RUN]]");
           if (cl > 0 && cl >= op) {
@@ -966,7 +1193,7 @@ async function ev(expression, retried = false) {
       }
       log("BROWSER TREO THAT (>60s) — reload page, giu Chrome + login");
       try { await send("Page.reload"); } catch {}
-      await 25000;
+      await sleep(25000);   // [v2.39] FIX BUG: cu la `await 25000` — await SO resolve ngay (0s), khong cho 25s
       for (let i = 0; i < 60; i++) {
         const ok = await ev(`!!document.querySelector(${JSON.stringify(SEL_INPUT)})`, true).catch(() => false);
         if (ok) break;
@@ -1070,7 +1297,7 @@ async function pinVerify(S, tries = 2) {
       try { await send("Page.navigate", { url: S.chatUrl }); } catch (e) { return "DEAD"; }
       if (!(await waitSel(SEL_INPUT, 30_000))) return "DEAD";
       for (let i = 0; i < 30; i++) {
-        const rdy = await ev('(() => { try { return document.readyState === "complete" && !!window.__zaiLog && !!window.__zaiHookV12; } catch (e) { return false; } })()').catch(() => false);
+        const rdy = await ev('(() => { try { return document.readyState === "complete" && !!window.__zaiLog && !!window.__zaiHookV13; } catch (e) { return false; } })()').catch(() => false);
         if (rdy) break;
         await sleep(500);
       }
@@ -1218,7 +1445,7 @@ async function openChat(S, depth = 0) {
     // chua hydrate -> web tao chat MOI (4-4969f46f41cb). sleep(2500) cu khong du sau relaunch.
     // Cho readyState complete + __zaiLog + hook V10 (toi da 15s), roi 1s React mount.
     for (let i = 0; i < 30; i++) {
-      const rdy = await ev('(() => { try { return document.readyState === "complete" && !!window.__zaiLog && !!window.__zaiHookV12; } catch (e) { return false; } })()').catch(() => false);
+      const rdy = await ev('(() => { try { return document.readyState === "complete" && !!window.__zaiLog && !!window.__zaiHookV13; } catch (e) { return false; } })()').catch(() => false);
       if (rdy) break;
       await sleep(500);
     }
@@ -1422,21 +1649,21 @@ async function sendPrompt(text, S) {
     await send("Page.navigate", { url: S.chatUrl || "https://chat.z.ai/" });
     if (await waitSel(SEL_INPUT, 30_000)) { await sleep(2500); await waitIdle(); }
   }
-  if (!(await ev("!!(window.__zaiLog && window.__zaiHookV12)").catch(() => false))) {
+  if (!(await ev("!!(window.__zaiLog && window.__zaiHookV13)").catch(() => false))) {
     // [v2.24] KHONG reload lay trang sach — inject lai V10 NGAY TAI CHO (connect() da lam nay
     // luc attach: addScriptToEvaluateOnNewDocument + Runtime.evaluate). Reload = co hoi roi chat.
     // [v2.26] V9 cu (v2.18-v2.25) con song -> V10 OVERLAY wrap on top (strip 2 tang idempotent,
     // __zaiLog giu rec cu) — fix ap dung NGAY, khong phai doi F5 dau tien.
-    log("HOOK cu (V9/V7/V8/V10 thieu strip extra) hoac mat -> inject lai V11 tai cho (KHONG reload trang)");
+    log("HOOK cu (V9/V7/V8/V10 thieu strip extra) hoac mat -> inject lai V13 tai cho (KHONG reload trang)");
     try { await send("Runtime.evaluate", { expression: HOOK }); } catch (e) {}
-    if (!(await ev("!!(window.__zaiLog && window.__zaiHookV12)").catch(() => false))) {
+    if (!(await ev("!!(window.__zaiLog && window.__zaiHookV13)").catch(() => false))) {
       log("HOOK van khong chay -> di VE chat dinh (navigate) roi inject tiep");
       await send("Page.navigate", { url: S.chatUrl || "https://chat.z.ai/" });
       if (!(await waitSel(SEL_INPUT, 30_000))) throw new Error("khong thay o nhap sau navigate hook");
       await sleep(2500);
       await waitIdle();
       try { await send("Runtime.evaluate", { expression: HOOK }); } catch (e) {}
-      if (!(await ev("!!(window.__zaiLog && window.__zaiHookV12)").catch(() => false))) throw new Error("hook V12 khong inject duoc — kiem Chrome");
+      if (!(await ev("!!(window.__zaiLog && window.__zaiHookV13)").catch(() => false))) throw new Error("hook V13 khong inject duoc — kiem Chrome");
     }
   }
   // [FIX] siteErr bi bo — loi cu trong lich su khong duoc phep lam navigate/reload.
@@ -2117,7 +2344,7 @@ createServer(async (req, res) => {
     if (url.pathname === "/__shape") return J(200, netShapes);
     if (url.pathname === "/__events") { const inv = await ev('(() => { try { return localStorage.getItem("__zaiInv") || "{}"; } catch (e) { return "{}"; } })()').catch(() => "{}"); let o = {}; try { o = JSON.parse(inv); } catch (e) {} return J(200, o); }
     if (url.pathname === "/__reset") { sessions.clear(); dshIndex.clear(); lastMain = null; saveSessions(); return J(200, { ok: true }); }
-    if (url.pathname === "/__model") { const seen = await ev("(window.__zaiModels || []).slice(-8)").catch(() => []); return J(200, { force_hien_tai: FORCE_MODEL || "(khong ep)", da_bat: seen }); }
+    if (url.pathname === "/__model") { const seen = await ev("(window.__zaiModels || []).slice(-8)").catch(() => []); const es = await ev("window.__zaiEffortSet || null").catch(() => null); const sb = await ev("({ sbRes: window.__zaiSbRes || null, noSbReq: window.__zaiNoSbReq || null, sysReq: window.__zaiSysReq || null, sysNew: window.__zaiSysNew || null, sysOff: window.__zaiSysOff === true, sys400: window.__zaiSys400 || 0, w13: window.__zaiW13 || null })").catch(() => null); return J(200, { force_hien_tai: FORCE_MODEL || "(khong ep)", effort_hien_tai: EFFORT, effort_da_ep: es, da_bat: seen, nosandbox: sb }); }   // [v2.40] + nosandbox: sbRes=so stream da loc/scrub/drop, noSbReq=tool history da trung hoa, sysNew=chat.system da gan, sysOff/400=kill-switch
     if (url.pathname === "/__body") { const b = await ev("(window.__zaiBodies || [])").catch(() => []); const p = await ev("(window.__zaiPosts || [])").catch(() => []); const ts = await ev("window.__zaiToolStrip || null").catch(() => null); const ty = await ev("window.__zaiTypeStrip || null").catch(() => null); const tf = await ev('(window.__zaiTypeForce === false ? "OFF(400=" + (window.__zaiTypeForce400 || 0) + ")" : "ON")').catch(() => "?"); const ct = await ev('(() => { const m = window.__zaiChatTypes || {}; const o = {}; const ks = Object.keys(m); for (let i2 = Math.max(0, ks.length - 40); i2 < ks.length; i2++) o[ks[i2].slice(0, 10)] = m[ks[i2]]; return o; })()').catch(() => ({})); const w13 = await ev("window.__zaiW13 || null").catch(() => null); return J(200, { watch: w13, toolStrip: ts, bodies: b, posts: p, typeStrip: ty, typeForce: tf, chatTypes: ct }); }
     if (url.pathname.endsWith("/models")) return J(200, { object: "list", data: [{ id: "glm-5.3", object: "model" }] });
     if (!url.pathname.endsWith("/chat/completions")) return J(404, { error: { message: "no route " + url.pathname } });
@@ -2216,7 +2443,7 @@ createServer(async (req, res) => {
       if (f5At && Date.now() - f5At < 15000) {
         while (Date.now() - f5At < 2500) await sleep(250);
         for (let i = 0; i < 24; i++) {
-          const ready = await ev('!!(document.readyState === "complete" && document.querySelector("#chat-input") && window.__zaiLog && window.__zaiHookV12)').catch(() => false);
+          const ready = await ev('!!(document.readyState === "complete" && document.querySelector("#chat-input") && window.__zaiLog && window.__zaiHookV13)').catch(() => false);
           if (ready) break;
           await sleep(500);
         }
@@ -2252,19 +2479,31 @@ createServer(async (req, res) => {
       // Moi request tu thoi 3 buoc (xu ly o dau vong for + cuoi vong for).
       const t0 = Date.now();
 
-      // [v2.24] HEAL 3 LAN — 100% CUNG CHAT, KHONG bootstrap lai, KHONG tao chat moi:
+      // [v2.39] STOP-ZOMBIE: slot CONC bi chiem boi generation cu con chay server (F5/abort
+      // stream khong chac server huy). Bam Stop UI = abort fetch client ngay luc doi retry —
+      // server thay client ngat som -> tha slot som (neu track disconnect).
+      const stopZombie = async tag => { try {
+        const r = await ev(`(() => { const b = document.querySelector('[aria-label="Stop"] button') || document.querySelector('[aria-label="Stop"]'); if (b) { b.click(); return 1; } return 0; })()`).catch(() => 0);
+        if (r) log("[" + tag + "] bam Stop generation con treo (giai phong slot server)");
+      } catch (e) {} };
+
+      // [v2.24->v2.39] HEAL — 100% CUNG CHAT, KHONG bootstrap lai, KHONG tao chat moi:
       // IE:   lan 1 cho 12s + SACH HOA; lan 2 cho 30s + SACH HOA. Het 3 lan -> EMPTY that su.
-      // CONC: lan 1 cho 25s; lan 2 cho 60s (slot TAI KHOAN tu do theo thoi gian, khong phai chat).
-      for (let attempt = 0; attempt < 3; attempt++) {
+      // CONC: [v2.39] 5 LAN (25s + 3x60s, co jitter + Stop zombie truoc moi lan) — zombie
+      //       generation glm-5.3 effort cao co the song hang phut; 3 lan nhu cu khong du.
+      //       1.1.124 them SANDBOX_LIMIT_REACHED — xu gop nhu CONC (HEAL, khong EMPTY).
+      for (let attempt = 0; attempt < 5; attempt++) {
       const prevFail = sseFail;   // [v2.23] loi lan gui truoc (IE / CONCURRENCY) — HEAL biet duong
       sseFail = null;   // [v2.21] moi lan gui bat dau sach — loi cua lan truoc khong keo sang
-      if (attempt === 1 && /CONCURRENCY/i.test(prevFail || "")) {
-        log("[CONC-HEAL] buoc 1 — slot model day: cho 25s, gui lai CUNG chat (khong xoay, khong tra EMPTY)");
-        await 25000;
+      if (attempt === 1 && CONC_RE.test(prevFail || "")) {
+        log("[CONC-HEAL] buoc 1 — slot model day: Stop zombie + cho 25s, gui lai CUNG chat (khong xoay, khong tra EMPTY)");
+        await stopZombie("CONC-HEAL");
+        await sleep(25000 + Math.floor(Math.random() * 8000));   // [v2.39] FIX BUG `await 25000` (0s!) + jitter — cu gui lai NGAY = spam server = concurrency lien tuc
         await openChat(S);
-      } else if (attempt >= 2 && /CONCURRENCY/i.test(prevFail || "")) {
-        log("[CONC-HEAL] buoc 2 — van het slot: cho 60s, gui lai CUNG chat (luat: KHONG bao gio xoay chat)");
-        await sleep(60000);
+      } else if (attempt >= 2 && CONC_RE.test(prevFail || "")) {
+        log("[CONC-HEAL] buoc " + (attempt - 1) + " — van het slot: Stop zombie + cho 60s, gui lai CUNG chat (luat: KHONG bao gio xoay chat)");
+        await stopZombie("CONC-HEAL");
+        await sleep(60000 + Math.floor(Math.random() * 15000));   // [v2.39] jitter — tranh nhip clock spam
         await openChat(S);
       } else if (/NATIVE_TOOL/.test(prevFail || "")) {
         log("[NATIVE-HEAL] gui lai cung chat sau 2s + nhac chi in [[RUN]] text");
@@ -2461,7 +2700,7 @@ createServer(async (req, res) => {
             // [v2.24] KHONG con nhanh nao xoay chat (luat: doi chat chi khi user tao session
             // DSH moi). CONC / IE -> HEAL (dau vong for) thu lai CUNG CHAT. CHATS_NEW_HTTP =
             // web dinh tao chat moi bi server chan (kiem login/cookie) — GIU session + sticky.
-            if (/CONCURRENCY/i.test(ec)) log("[CONC] MODEL_CONCURRENCY_LIMIT — CONC-HEAL se thu lai trong request nay (khong xoay, khong tra EMPTY)");
+            if (CONC_RE.test(ec)) log("[CONC] " + ec + " — CONC-HEAL se thu lai trong request nay, toi da 5 lan (Stop zombie + 25s + 3x60s), khong xoay, khong tra EMPTY");
             else if (/^CHATS_NEW_HTTP_/.test(ec)) log("[CHAT-TAO-LOI] " + ec + " — web tao chat moi bi chan (kiem login/cookie) — GIU session, KHONG doi chat");
             // [v2.5] INTERNAL_ERROR: server TU CHOI tin nhan vao chat nay (log 15:03: chat 74259
             // bytes — gui 65 lan, 65 lan loi). [v2.24] thu lai CUNG CHAT toi da 3 lan, khong xoay.
@@ -2557,7 +2796,7 @@ createServer(async (req, res) => {
                 if (ec2) {
                   sseFail = ec2;
                   log("[SERVER] HUY answer vua doc — stream bao loi " + ec2 + " (answer cu cua vong truoc, khong tra ve DSH)");
-                  if (/INTERNAL_ERROR|CONCURRENCY/i.test(ec2)) log("[HEAL] " + ec2 + " (stale-guard) — HEAL se thu lai trong request nay");
+                  if (/INTERNAL_ERROR|CONCURRENCY|SANDBOX_LIMIT/i.test(ec2)) log("[HEAL] " + ec2 + " (stale-guard) — HEAL se thu lai trong request nay");
                   break;
                 }
                 serverAns = srv; log("[SERVER] answer (fallback poll) — " + srv.length + " ky tu | " + ((Date.now() - tLoop) / 1000).toFixed(1) + "s"); break;
@@ -2577,11 +2816,12 @@ createServer(async (req, res) => {
             await ev("window.__zaiW13 = null").catch(() => {});
           }
         } catch (e) {}
-        // [v2.24] HEAL: INTERNAL_ERROR / CONCURRENCY -> tiep tuc vong for — 3 lan deu CUNG
-        // CHAT (IE: 12s/30s + sach hoa; CONC: cho 25s/60s). Het 3 lan -> EMPTY that su.
-        if (sseFail && /INTERNAL_ERROR|CONCURRENCY|NATIVE_TOOL/i.test(sseFail) && attempt < 2) continue;
+        // [v2.24->v2.39] HEAL: INTERNAL_ERROR / NATIVE_TOOL -> 3 lan CUNG CHAT nhu cu;
+        // CONC / SANDBOX_LIMIT -> 5 lan (zombie slot lau). Het -> EMPTY that su.
+        if (sseFail && CONC_RE.test(sseFail) && attempt < 4) continue;
+        if (sseFail && !CONC_RE.test(sseFail) && /INTERNAL_ERROR|NATIVE_TOOL/i.test(sseFail) && attempt < 2) continue;
         break;
-      }   // dong vong for (attempt) — v2.21: toi da 3 lan gui (IE-HEAL)
+      }   // dong vong for (attempt) — v2.21: toi da 3 lan gui (IE-HEAL); [v2.39] CONC 5 lan
       if (!sseFail) await grabChatId(S, idx);   // [PATCH] fail-fast thi bo qua — chat da chet / da clear session
 
    let ansSrc = ans.trim() ? "SSE" : "";
@@ -2620,7 +2860,7 @@ createServer(async (req, res) => {
       if (!ans.trim()) {
         if (sseFail) await sleep(15000);   // [PATCH v2] NET-ERR -> cham 15s truoc khi bao loi, chan DSH retry xoang vong home
         const hint = sseFail
-          ? (/CONCURRENCY/i.test(sseFail) ? "z.ai MODEL_CONCURRENCY_LIMIT x3 — bridge da thu: cho 25s + 60s, gui lai CUNG chat 3 lan (KHONG xoay chat). Server z.ai qua tai — DSH cho vai phut roi retry vao CUNG session"
+          ? (CONC_RE.test(sseFail) ? "z.ai " + sseFail + " x5 — bridge da thu: Stop zombie + cho 25s + 3x60s, gui lai CUNG chat 5 lan (KHONG xoay chat). Slot model dang bi generation cu chiem (hoac account bi ha quota/flag) — DSH nghi vai phut roi retry vao CUNG session; neu van lien tuc thi nghi dai hoac doi model (glm-5.2)"
              : /^CHATS_NEW_HTTP_(401|403)$/.test(sseFail) ? sseFail + " — cookie het han, login lai trong Chrome cua bridge"
              : /^CHATS_NEW_HTTP_/.test(sseFail) ? sseFail + " — POST chats/new bi server chan (da revert rewrite, body la goc cua site) — kiem login/cookie trong Chrome cua bridge"
              : /INTERNAL_ERROR/i.test(sseFail) ? "z.ai INTERNAL_ERROR x3 — bridge da thu: gui lai 12s/30s + sach hoa 3 lan CUNG chat (KHONG xoay). Neu web chat dai qua ~74KB: TAO SESSION DSH MOI de tiep tuc"
@@ -2702,7 +2942,7 @@ createServer(async (req, res) => {
     log("ERR", e.message);
     if (!res.headersSent) J(502, { error: { message: String(e.message) } }); else res.end();
   }
-}).listen(PORT, "127.0.0.1", () => { log(`=== BRIDGE ${BUILD} ===`); log(`http://127.0.0.1:${PORT}/api/paas/v4/chat/completions  tools=${TOOLS}`); log(`CHANTOOL4 (hook V12) — HET SANDBOX NATIVE: /chats/new ep chat.type=default + loc flag agent + extra.long_term_task=false (VALUE-ONLY, kill-switch 400) | last_mode=default (het che do Agent) | harvest type chat -> [CHAT-AGENT]/[PIN-BAD] xoay + cam vinh vien chat general_agent | [TOOL-NAT] them workspace-up (/web-dev/workspaces/up) | strip V11 (extra/mcp/features/flags) + <details> giu nguyen | F5 TRA LAI: F5-ANS + F5-KY 100s + F5 SSE-CHET — MOI F5 DEU VE CHAT DINH | DSH-SESS: 1 session_id (IM-Context) = 1 chat — DOI CHAT CHI KHI DSH TAO SESSION MOI | PIN-CHET v2.29: web DAY VE TRANG CHU khi mo chat dinh = chat dinh CHET -> pinVerify URL + NAP chat khac (uu tien chat web vua tao) + BOOT DAY DU — HET \"moi prompt 1 chat moi\" | stray 2 lan lien tiep = nap chat moi | chatIdSrv uu tien chat stray | REPLAY-CAT chi cat khi chat da co lich su (chat moi = boot day du) | IM-Context khong bao gio lam yeu cau hien tai | sticky KHONG theo web | IE/CONC-HEAL 3 lan CUNG chat | ws-heal reattach | hydrate gate | sync DSH im khi chet`); });
+}).listen(PORT, "127.0.0.1", () => { log(`=== BRIDGE ${BUILD} ===`); log(`http://127.0.0.1:${PORT}/api/paas/v4/chat/completions  tools=${TOOLS}`); log(`NOSANDBOX (hook V13 + SB-RES, REVERSE 1.1.124) — CHAN SANDBOX 3 TANG: (S1) system directive vao chat.system + messages[0] role system | (S2) trung hoa tool_calls/role tool trong history thanh [[RUN]]/user text | (S3) SSE sanitizer: drop sandbox:status + code_execution, scrub code_interpreter->fence, glm_block->[[RUN]] | kill-switch tu dong neu 400 | CONC-EFFORT (V13) giu nguyen: FIX BUG 'await 25000' (CONC-HEAL cho 0s -> spam server = concurrency lien tuc + flag) | EP THAT SU: model=${FORCE_MODEL} effort=${EFFORT} + enable_thinking=true MOI /chat/completions vo dieu kien + chats/new chat.reasoning_effort (VALUE-ONLY) | CONC-HEAL 5 lan (Stop zombie + 25s + 3x60s co jitter) + SANDBOX_LIMIT_REACHED xu gop nhu CONC | CHANTOOL4: /chats/new ep chat.type=default + loc flag agent (kill-switch 400) | last_mode=default | harvest chat type -> [CHAT-AGENT]/[PIN-BAD] cam vinh vien chat agent | strip V11/V12 (extra/mcp/features/flags/tools) | F5 TRA LAI: F5-ANS + F5-KY 100s + F5 SSE-CHET — MOI F5 DEU VE CHAT DINH | DSH-SESS: 1 session_id = 1 chat — DOI CHAT CHI KHI DSH TAO SESSION MOI | PIN-CHET v2.29 + stray 2 lan = nap chat moi | REPLAY-CAT chi cat khi chat da co lich su | IM-Context khong lam yeu cau hien tai | sticky KHONG theo web | IE-HEAL 3 lan CUNG chat | ws-heal reattach | hydrate gate`); });
 
 await launch();
 log("Chrome da mo. CHUA LOGIN -> login trong window DO.");
